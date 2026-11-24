@@ -823,6 +823,113 @@ class WorkflowReleaseTests(unittest.TestCase):
             self.assertEqual(data["scripts"][1]["index"], 2)
             self.assertEqual(data["scripts"][1]["slug"], "custom-slug-b")
 
+    def test_selective_release_rebuilds_userscripts_md_from_main_only(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wf_rel_") as tmp_dir:
+            _, repo = self._setup_repo(Path(tmp_dir))
+            shutil.copy2(WORKFLOW_PY.parent / "build_list.py", repo / "tools" / "build_list.py")
+
+            # Add build_list.py + initial USERSCRIPTS.md on main and rebase dev onto main
+            self._run(["git", "checkout", "main"], cwd=repo)
+            shutil.copy2(WORKFLOW_PY.parent / "build_list.py", repo / "tools" / "build_list.py")
+            (repo / "docs").mkdir(exist_ok=True)
+            self._run([sys.executable, str(repo / "tools" / "build_list.py")], cwd=repo)
+            self._run(["git", "add", "tools/build_list.py", "docs/USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "commit", "-m", "chore: add build_list and initial USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "push", "origin", "main"], cwd=repo)
+            self._run(["git", "checkout", "dev"], cwd=repo)
+            self._run(["git", "rebase", "main"], cwd=repo)
+
+            # Create an unreleased WIP script on dev AND a dev commit that writes it into USERSCRIPTS.md
+            (repo / "src" / "wip-script.user.js").write_text(
+                USERJS_TEMPLATE.format(name="WIP Unreleased Script", body="wip"),
+                encoding="utf-8",
+            )
+            self._run(["git", "add", "src/wip-script.user.js"], cwd=repo)
+            self._run([sys.executable, str(repo / "tools" / "build_list.py")], cwd=repo)
+            self._run(["git", "add", "docs/USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "commit", "-m", "feat(wip): add WIP script and docs preview"], cwd=repo)
+
+            # Modify script-a cleanly on dev
+            (repo / "src" / "script-a.user.js").write_text(
+                USERJS_TEMPLATE.format(name="Script A", body="v2"),
+                encoding="utf-8",
+            )
+            self._run(["git", "add", "src/script-a.user.js"], cwd=repo)
+            self._run(["git", "commit", "-m", "fix(script-a): release v2"], cwd=repo)
+
+            # Selectively release ONLY script-a
+            res = self._run(
+                [
+                    sys.executable,
+                    str(repo / "tools" / "workflow.py"),
+                    "release",
+                    "--non-interactive",
+                    "--scripts",
+                    "src/script-a.user.js",
+                    "--bump-type",
+                    "patch",
+                    "--push",
+                ],
+                cwd=repo,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            main_list = self._run(["git", "show", "origin/main:docs/USERSCRIPTS.md"], cwd=repo).stdout
+            self.assertIn("## Script A", main_list)
+            self.assertIn("## Script B", main_list)
+            self.assertNotIn("WIP Unreleased Script", main_list)
+            self.assertNotIn("wip-script.user.js", main_list)
+
+    def test_release_files_userscripts_md_strips_leaked_section_from_main(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wf_rel_") as tmp_dir:
+            _, repo = self._setup_repo(Path(tmp_dir))
+            shutil.copy2(WORKFLOW_PY.parent / "build_list.py", repo / "tools" / "build_list.py")
+
+            # Main has build_list.py and a leaked WIP section in docs/USERSCRIPTS.md without its src file
+            self._run(["git", "checkout", "main"], cwd=repo)
+            shutil.copy2(WORKFLOW_PY.parent / "build_list.py", repo / "tools" / "build_list.py")
+            (repo / "docs").mkdir(exist_ok=True)
+            self._run([sys.executable, str(repo / "tools" / "build_list.py")], cwd=repo)
+            leaked = (repo / "docs" / "USERSCRIPTS.md").read_text(encoding="utf-8") + "\n## Leaked WIP Script\n\nLeaked docs\n"
+            (repo / "docs" / "USERSCRIPTS.md").write_text(leaked, encoding="utf-8")
+            self._run(["git", "add", "tools/build_list.py", "docs/USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "commit", "-m", "chore: seed main with leaked USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "push", "origin", "main"], cwd=repo)
+            self._run(["git", "checkout", "dev"], cwd=repo)
+            self._run(["git", "rebase", "main"], cwd=repo)
+
+            # Dev also has an unreleased WIP script in src/ so rebuilding dev directly would fail
+            (repo / "src" / "wip-script.user.js").write_text(
+                USERJS_TEMPLATE.format(name="WIP Unreleased Script", body="wip"),
+                encoding="utf-8",
+            )
+            self._run(["git", "add", "src/wip-script.user.js"], cwd=repo)
+            self._run(["git", "commit", "-m", "feat(wip): add WIP script"], cwd=repo)
+
+            res = self._run(
+                [
+                    sys.executable,
+                    str(repo / "tools" / "workflow.py"),
+                    "release",
+                    "--non-interactive",
+                    "--scripts",
+                    "none",
+                    "--files",
+                    "docs/USERSCRIPTS.md",
+                    "--push",
+                ],
+                cwd=repo,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            main_list = self._run(["git", "show", "origin/main:docs/USERSCRIPTS.md"], cwd=repo).stdout
+            self.assertIn("## Script A", main_list)
+            self.assertIn("## Script B", main_list)
+            self.assertNotIn("Leaked WIP Script", main_list)
+            self.assertNotIn("WIP Unreleased Script", main_list)
+
 
 if __name__ == "__main__":
     unittest.main()

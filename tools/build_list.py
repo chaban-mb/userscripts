@@ -56,10 +56,10 @@ def get_script_metadata(path: Path, repo_root: Path, descriptions_path: Path) ->
         'name_for_sort': header_name.lower()
     }
 
-def build():
+def build(repo_root=None):
     # Setup paths using pathlib
     tools_path = Path(__file__).resolve().parent
-    repo_root = tools_path.parent
+    repo_root = Path(repo_root).resolve() if repo_root else tools_path.parent
     docs_path = repo_root / 'docs'
     descriptions_path = docs_path / 'descriptions'
     src_path = repo_root / 'src'
@@ -117,5 +117,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Generate docs/USERSCRIPTS.md catalog from src/ userscripts and docs/descriptions/."
     )
-    parser.parse_args()
-    build()
+    parser.add_argument(
+        "--root",
+        default=None,
+        help="Optional repository root directory to scan (defaults to script parent directory).",
+    )
+    args = parser.parse_args()
+    build(args.root)
