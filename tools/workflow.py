@@ -400,9 +400,12 @@ def do_check(json_format=False, concise=False, main_branch=None, check_all=False
 
     return 1 if bump_needed_count > 0 else 0
 
-def do_build():
+def do_build(repo_root=None):
     script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_list.py')
-    res = subprocess.run([sys.executable, script_path])
+    cmd = [sys.executable, script_path]
+    if repo_root:
+        cmd.extend(['--root', str(repo_root)])
+    res = subprocess.run(cmd)
     return res.returncode
 
 PROTECTED_BRANCHES = {'main', 'master', 'dev', 'development', 'dist'}
@@ -719,7 +722,16 @@ def do_release(non_interactive=False, json_output=False, bump_strategy="auto", s
     scripts_disabled = str(scripts_filter).strip().lower() in ('none', 'n')
     committed_infra_files = get_committed_non_script_files(main_branch=main_branch, userscripts=userscripts)
 
-    if (not userscripts or scripts_disabled) and not committed_infra_files:
+    explicit_rebuild_list = False
+    effective_files_filter = files_filter
+    if files_filter is not None:
+        raw_tokens = [t.strip().replace('\\', '/') for t in files_filter.split(',') if t.strip()]
+        remaining_tokens = [t for t in raw_tokens if t != 'docs/USERSCRIPTS.md']
+        if raw_tokens and len(remaining_tokens) != len(raw_tokens):
+            explicit_rebuild_list = True
+            effective_files_filter = ','.join(remaining_tokens) if remaining_tokens else None
+
+    if (not userscripts or scripts_disabled) and not committed_infra_files and not explicit_rebuild_list:
         if files_filter is not None:
             print(f"\n{COLOR_RED}Error: No committed non-script changes found compared to {main_branch} for --files.{COLOR_RESET}\n")
             return 1
@@ -727,15 +739,15 @@ def do_release(non_interactive=False, json_output=False, bump_strategy="auto", s
         return 0
 
     selected_infra_paths = set()
-    if files_filter is not None:
+    if effective_files_filter is not None:
         selected_infra_paths, ok = resolve_selected_infra_paths(
             committed_infra_files,
-            files_filter=files_filter,
+            files_filter=effective_files_filter,
             non_interactive=non_interactive,
         )
         if selected_infra_paths is None:
             return 0 if ok else 1
-    elif (not userscripts or scripts_disabled) and non_interactive:
+    elif (not userscripts or scripts_disabled) and non_interactive and not explicit_rebuild_list:
         _, ok = resolve_selected_infra_paths(
             committed_infra_files,
             files_filter=None,
@@ -962,7 +974,7 @@ def do_release(non_interactive=False, json_output=False, bump_strategy="auto", s
         valid_scripts.append(script)
 
     selected_scripts = valid_scripts
-    if not selected_scripts and not selected_infra_paths:
+    if not selected_scripts and not selected_infra_paths and not explicit_rebuild_list:
         print(f"\n{COLOR_RED}No scripts were successfully prepared or bumped for release. Aborting release workflow.{COLOR_RESET}\n")
         return 1
 
@@ -1057,40 +1069,44 @@ def do_release(non_interactive=False, json_output=False, bump_strategy="auto", s
         for script in selected_scripts:
             print(f"[DRY-RUN] Would fold version bump into unreleased commits for {script['name']}.")
 
-    # Rebuild Markdown list of userscripts and commit it if changed
-    list_changed = False
-    if selected_scripts:
-        print("\nRebuilding userscripts list (docs/USERSCRIPTS.md)...")
-        do_build()
-
-        if not dry_run:
-            # Check if docs/USERSCRIPTS.md is modified
-            list_changed = bool(run_cmd("git status --porcelain docs/USERSCRIPTS.md"))
-            if list_changed:
-                print("Staging and committing updated USERSCRIPTS.md...")
-                subprocess.run(['git', 'add', 'docs/USERSCRIPTS.md'], check=True)
-                subprocess.run(['git', 'commit', '-m', "chore(docs): update userscripts list"], check=True)
-                commits_created += 1
-
     # Detect all changed files between main and HEAD
     all_changed_files = [f.strip().replace('\\', '/') for f in get_git_stdout(['git', 'diff', '--name-only', f'{main_branch}..HEAD']).splitlines() if f.strip()]
     selected_rel_paths = {s['rel_path'] for s in selected_scripts}
     selected_desc_paths = {f"docs/descriptions/{s['full_path'].name.replace('.user.js', '')}.md" for s in selected_scripts if not s['rel_path'].startswith('lib/')}
-
-    allowed_paths_set = (
-        selected_rel_paths
-        | selected_desc_paths
-        | selected_infra_paths
-        | ({'docs/USERSCRIPTS.md'} if list_changed else set())
-    )
-    allowed_paths = sorted(allowed_paths_set)
-    infra_changed_files = [f for f in all_changed_files if f not in allowed_paths_set]
+    base_allowed = selected_rel_paths | selected_desc_paths | selected_infra_paths
+    non_list_infra = [f for f in all_changed_files if f not in base_allowed and f != 'docs/USERSCRIPTS.md']
 
     is_full_release = (
         len(selected_scripts) == len(unreleased_info)
-        and not infra_changed_files
+        and not non_list_infra
         and not deleted_scripts
+        and not explicit_rebuild_list
     )
+
+    # Rebuild Markdown list of userscripts and commit it on dev only for full releases;
+    # selective releases rebuild directly on main_branch so unreleased dev scripts are excluded.
+    list_changed = False
+    rebuild_list_on_main = False
+    if is_full_release:
+        if selected_scripts:
+            print("\nRebuilding userscripts list (docs/USERSCRIPTS.md)...")
+            do_build()
+
+            if not dry_run:
+                # Check if docs/USERSCRIPTS.md is modified
+                list_changed = bool(run_cmd("git status --porcelain docs/USERSCRIPTS.md"))
+                if list_changed:
+                    print("Staging and committing updated USERSCRIPTS.md...")
+                    subprocess.run(['git', 'add', 'docs/USERSCRIPTS.md'], check=True)
+                    subprocess.run(['git', 'commit', '-m', "chore(docs): update userscripts list"], check=True)
+                    commits_created += 1
+        allowed_paths_set = base_allowed | ({'docs/USERSCRIPTS.md'} if list_changed else set())
+    else:
+        allowed_paths_set = base_allowed
+        rebuild_list_on_main = bool(selected_scripts) or explicit_rebuild_list
+
+    allowed_paths = sorted(allowed_paths_set)
+    infra_changed_files = [f for f in all_changed_files if f not in allowed_paths_set]
 
     mode_label = f"{COLOR_GREEN}[Fast-Forward Release]{COLOR_RESET}" if is_full_release else f"{COLOR_YELLOW}[Selective Rebase Release]{COLOR_RESET}"
     print(f"\n{COLOR_CYAN}{COLOR_BOLD}--- Finalizing Release Workflow {mode_label} ---{COLOR_RESET}")
@@ -1113,6 +1129,9 @@ def do_release(non_interactive=False, json_output=False, bump_strategy="auto", s
             print(f"      {COLOR_GREEN}{commit}{COLOR_RESET}")
     else:
         print(f"      {COLOR_YELLOW}No new commits ({release_branch} and {main_branch} are already in sync).{COLOR_RESET}")
+
+    if not is_full_release and rebuild_list_on_main:
+        print(f"\n  * Rebuild docs/USERSCRIPTS.md on '{main_branch}' from released scripts only.")
 
     if deleted_scripts:
         if is_full_release:
@@ -1236,6 +1255,20 @@ def do_release(non_interactive=False, json_output=False, bump_strategy="auto", s
                             subprocess.run(['git', 'commit', '-C', commit_id], cwd=main_cwd, check=True)
             else:
                 print(f"\n{COLOR_YELLOW}No commits selected for cherry-pick. Skipping release commit application.{COLOR_RESET}")
+
+            if rebuild_list_on_main:
+                target_root = main_cwd or str(repo_root)
+                print(f"\n{COLOR_CYAN}Rebuilding docs/USERSCRIPTS.md on {main_branch}...{COLOR_RESET}")
+                do_build(repo_root=target_root)
+                list_status = subprocess.run(
+                    ['git', 'status', '--porcelain', '--', 'docs/USERSCRIPTS.md'],
+                    cwd=main_cwd,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+                if list_status:
+                    subprocess.run(['git', 'add', 'docs/USERSCRIPTS.md'], cwd=main_cwd, check=True)
+                    subprocess.run(['git', 'commit', '-m', "chore(docs): update userscripts list"], cwd=main_cwd, check=True)
 
         print(f"\n{COLOR_CYAN}Pushing {main_branch} to {remote}...{COLOR_RESET}")
         subprocess.run(['git', 'push', remote, main_branch], cwd=main_cwd, check=True)
