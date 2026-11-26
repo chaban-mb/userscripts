@@ -617,7 +617,7 @@ test('DOCK_SNAP_ZONES, DOCK_EXPAND_MODES, getSiteOrigin, normalizeSettings, and 
     ]);
     assert.equal(Object.isFrozen(Core.DOCK_SNAP_ZONES), true);
 
-    assert.deepEqual(Core.DOCK_EXPAND_MODES, ['both', 'click', 'hover']);
+    assert.deepEqual(Core.DOCK_EXPAND_MODES, ['both', 'click']);
     assert.equal(Object.isFrozen(Core.DOCK_EXPAND_MODES), true);
 
     assert.deepEqual(Core.DOCK_ORIENTATIONS, ['auto', 'horizontal', 'vertical']);
