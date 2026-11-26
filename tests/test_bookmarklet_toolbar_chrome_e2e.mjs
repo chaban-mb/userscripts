@@ -2229,7 +2229,12 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
         assert.equal(topCenterNoVp.hasMore, true, 'top-center non-viewport-meta dock must show More »');
         assert.ok(topCenterNoVp.barRect && topCenterNoVp.barRect.left >= 0 && topCenterNoVp.barRect.right <= topCenterNoVp.effVw + 1, `top-center bar right (${topCenterNoVp.barRect?.right}) must fit within effVw=${topCenterNoVp.effVw}`);
         assert.ok(topCenterNoVp.barScrollW <= topCenterNoVp.barClientW + 1, 'top-center items bar must not overflow horizontally');
-        assert.equal(topCenterNoVp.editorBackdropAlign === 'flex-start' || topCenterNoVp.editorBackdropAlign === 'start' || topCenterNoVp.editorBackdropAlign === 'flow-start', true);
+        assert.ok(
+            topCenterNoVp.editorBackdropAlign === 'flex-start' ||
+                topCenterNoVp.editorBackdropAlign === 'start' ||
+                topCenterNoVp.editorBackdropAlign === 'flow-start',
+            `Sub-modals must top-align on mobile (got alignItems=${topCenterNoVp.editorBackdropAlign})`
+        );
         assert.ok(topCenterNoVp.editorRect && topCenterNoVp.editorRect.top >= 8 && topCenterNoVp.editorRect.top <= 40);
         assert.equal(topCenterNoVp.formOverflowY, 'auto', 'Sub-modal .bt-form-body must be scrollable');
         assert.ok(topCenterNoVp.libraryHeight > 80, 'Portrait Manager Library must not be squished');
@@ -2243,6 +2248,9 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
             const searchEl = osr.getElementById('palette-search');
             const chips = osr.getElementById('palette-chips');
             const list = osr.getElementById('palette-list');
+            const chipsRect = chips.getBoundingClientRect().toJSON();
+            const modalRect = osr.querySelector('#palette-backdrop .bt-modal').getBoundingClientRect().toJSON();
+            const chipsOverflow = chips.scrollWidth > chips.clientWidth + 1;
             searchEl.blur();
 
             const tapEl = async (el, containerForPointerDown = el) => {
@@ -2271,6 +2279,9 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
             const returnedActiveCmd = list.querySelector('.bt-palette-item-active')?.dataset?.commandId || null;
 
             return {
+                chipsRight: chipsRect.right,
+                modalRight: modalRect.right,
+                chipsOverflow,
                 activeAfterChipTap,
                 chipQueryVal,
                 activeAfterToggleTap,
@@ -2283,6 +2294,8 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
             };
         })()`);
 
+        assert.equal(mobilePaletteTouch.chipsOverflow, false, 'Palette filter chips must wrap cleanly without horizontal overflow');
+        assert.ok(mobilePaletteTouch.chipsRight <= mobilePaletteTouch.modalRight + 1, `Palette chips right edge (${mobilePaletteTouch.chipsRight}) must fit within palette modal (${mobilePaletteTouch.modalRight})`);
         assert.notEqual(mobilePaletteTouch.activeAfterChipTap, 'palette-search', 'Mobile chip tap must not focus #palette-search');
         assert.equal(mobilePaletteTouch.chipQueryVal, 'settings:');
         assert.notEqual(mobilePaletteTouch.activeAfterToggleTap, 'palette-search', 'Mobile setting toggle tap must not focus #palette-search');
@@ -2365,6 +2378,36 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
         const snapAfterHome = await getPaletteNavSnapshot();
         assert.equal(snapAfterHome.scrollY, 0, 'Home inside empty Command Palette search must NOT scroll the host page');
         assert.equal(snapAfterHome.activeIdx, 0);
+
+        // Non-empty "settings:" preserves plain Home for text cursor (selectionStart -> 0) without scrolling host page
+        await evaluate(`(() => {
+            const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+            const searchEl = osr.getElementById('palette-search');
+            searchEl.focus();
+            searchEl.value = 'settings:';
+            searchEl.dispatchEvent(new Event('input', { bubbles: true }));
+            searchEl.setSelectionRange(searchEl.value.length, searchEl.value.length);
+        })()`);
+        await evaluate('new Promise((r) => setTimeout(r, 20))');
+        await sendCdpKey('ArrowDown', 40);
+        await sendCdpKey('Home', 36);
+        const caretAfterHome = await evaluate(`(() => {
+            const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+            const searchEl = osr.getElementById('palette-search');
+            const items = [...osr.querySelectorAll('#palette-list .bt-palette-item')];
+            const activeIdx = items.findIndex((el) => el.classList.contains('bt-palette-item-active'));
+            const settingsChipActive = osr.querySelector('#palette-chips [data-chip-scope="settings"]')?.classList.contains('bt-palette-chip-active');
+            return {
+                scrollY: window.scrollY,
+                selectionStart: searchEl.selectionStart,
+                activeIdx,
+                settingsChipActive,
+            };
+        })()`);
+        assert.equal(caretAfterHome.scrollY, 0);
+        assert.equal(caretAfterHome.settingsChipActive, true);
+        assert.equal(caretAfterHome.selectionStart, 0, 'Plain Home with non-empty input must move caret to start');
+        assert.equal(caretAfterHome.activeIdx, 1, 'Plain Home with non-empty input must NOT hijack list selection index');
 
         // Scroll list manually on desktop, open sub-view via mouse, live-preview Vertical, and ← Back
         const desktopSubRestore = await evaluate(`(async () => {
