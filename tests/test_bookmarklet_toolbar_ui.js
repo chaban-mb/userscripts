@@ -3636,33 +3636,148 @@ test('Command Palette supports command/action queries (#3), omits @match desc fa
     assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), false);
     assert.ok(paletteList.querySelector('[data-command-id="sub-dock-orientation"]'));
 
-    // Drill back in and pick Vertical -> updates dockOrientation and closes palette
+    // Drill back in and pick Vertical -> updates dockOrientation and keeps palette + sub-view open with Active badge
     paletteList.querySelector('[data-command-id="sub-dock-orientation"]').click();
     paletteList.querySelector('[data-command-id="set-orientation:vertical"]').click();
     assert.equal(stateChanges.at(-1).settings.dockOrientation, 'vertical');
-    assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), true);
+    assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), false);
+    assert.ok(paletteList.querySelector('[data-command-id="sub-back"]'));
+    assert.equal(paletteList.querySelector('[data-command-id="set-orientation:vertical"]').querySelector('.bt-badge').textContent, 'Active');
+    paletteList.querySelector('[data-command-id="sub-back"]').click();
 
     // 5. Direct-search shortcut when query is non-empty ("bottom-right" surfaces Dock Position: Bottom Right)
-    ui.openPalette();
     paletteSearch.value = 'bottom-right';
     paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
     const posShortcut = paletteList.querySelector('[data-command-id="set-position:bottom-right"]');
     assert.ok(posShortcut, 'Expected direct-search shortcut for bottom-right dock position');
     posShortcut.click();
     assert.equal(stateChanges.at(-1).settings.dockDefaultPosition, 'bottom-right');
-    assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), true, 'Selecting set-position:* must close Command Palette (#palette-backdrop)');
+    assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), false, 'Selecting direct-search setting option keeps Command Palette open');
+    assert.equal(paletteList.querySelector('[data-command-id="set-position:bottom-right"]').querySelector('.bt-badge').textContent, 'Active');
 
-    // Drill-down set-position:* also closes Command Palette
-    ui.openPalette();
+    // Drill-down set-position:* also keeps Command Palette + sub-menu open
+    paletteSearch.value = '';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
     paletteList.querySelector('[data-command-id="sub-dock-position"]').click();
     paletteList.querySelector('[data-command-id="set-position:top-right"]').click();
     assert.equal(stateChanges.at(-1).settings.dockDefaultPosition, 'top-right');
-    assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), true);
+    assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), false);
+    assert.equal(paletteList.querySelector('[data-command-id="set-position:top-right"]').querySelector('.bt-badge').textContent, 'Active');
 
     // 6. Non-HTTP(S) origin omits toggle-dock-site cleanly (Review Focus #3)
     ui.update({ url: 'file:///tmp/test.html' });
     ui.openPalette();
     assert.equal(paletteList.querySelector('[data-command-id="toggle-dock-site"]'), null);
+
+    ui.destroy();
+});
+
+test('Command Palette keeps settings open in place, restores sub-menu entry point, omits noisy sub-menu badges, and respects touch focus guard', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123');
+    const stateChanges = [];
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({ url: 'https://musicbrainz.org/release/123' }),
+        callbacks: {
+            onStateChange(partial) { stateChanges.push(partial); },
+        },
+    });
+
+    ui.openPalette();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const paletteBackdrop = overlayRoot.getElementById('palette-backdrop');
+    const paletteSearch = overlayRoot.getElementById('palette-search');
+    const paletteList = overlayRoot.getElementById('palette-list');
+    const footerHint = overlayRoot.querySelector('.bt-palette-footer');
+
+    let focusCount = 0;
+    const origFocus = paletteSearch.focus.bind(paletteSearch);
+    paletteSearch.focus = (...args) => {
+        focusCount += 1;
+        return origFocus(...args);
+    };
+
+    // 1. Clicking boolean toggles keeps palette open, preserves scrollTop, syncs active row, and focuses input on desktop
+    paletteList.scrollTop = 120;
+    const toggleHoverRow = paletteList.querySelector('[data-command-id="toggle-folder-hover"]');
+    assert.equal(toggleHoverRow.querySelector('.bt-badge').textContent, 'Off');
+    toggleHoverRow.click();
+
+    assert.equal(paletteBackdrop.classList.contains('hidden'), false);
+    assert.equal(stateChanges.at(-1).settings.folderHoverOpen, true);
+    assert.equal(paletteList.scrollTop, 120);
+    const updatedHoverRow = paletteList.querySelector('[data-command-id="toggle-folder-hover"]');
+    assert.equal(updatedHoverRow.classList.contains('bt-palette-item-active'), true);
+    assert.equal(updatedHoverRow.querySelector('.bt-badge').textContent, 'On');
+    assert.equal(focusCount, 1);
+
+    const toggleDefaultRow = paletteList.querySelector('[data-command-id="toggle-default-visible"]');
+    assert.equal(toggleDefaultRow.querySelector('.bt-badge').textContent, 'Shown');
+    toggleDefaultRow.click();
+    assert.equal(paletteBackdrop.classList.contains('hidden'), false);
+    assert.equal(paletteList.querySelector('[data-command-id="toggle-default-visible"]').querySelector('.bt-badge').textContent, 'Hidden');
+
+    // 2. Entering sub-menu saves query, entryId, index, and scrollTop (Review Focus #1)
+    paletteSearch.value = 'dock';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    paletteList.scrollTop = 96;
+
+    paletteList.querySelector('[data-command-id="sub-dock-orientation"]').click();
+
+    // Footer hint updated, noisy Back/Option badges & gear icons removed, top item (← Back) focused
+    assert.match(footerHint.textContent, /Enter select • Esc back/);
+    const subItems = paletteList.querySelectorAll('.bt-palette-item');
+    assert.equal(subItems[0].dataset.commandId, 'sub-back');
+    assert.equal(subItems[0].classList.contains('bt-palette-item-active'), true);
+    assert.equal(subItems[0].querySelector('.bt-badge'), null);
+    assert.equal(subItems[0].textContent.startsWith('← Back'), true);
+
+    const autoRow = paletteList.querySelector('[data-command-id="set-orientation:auto"]');
+    const horizRow = paletteList.querySelector('[data-command-id="set-orientation:horizontal"]');
+    const vertRow = paletteList.querySelector('[data-command-id="set-orientation:vertical"]');
+    assert.equal(autoRow.querySelector('.bt-badge').textContent, 'Active');
+    assert.equal(horizRow.querySelector('.bt-badge'), null);
+    assert.equal(vertRow.querySelector('.bt-badge'), null);
+    assert.equal(autoRow.textContent.startsWith('⚙'), false);
+    assert.equal(horizRow.textContent.startsWith('⚙'), false);
+
+    // Live preview option stays in sub-view & moves Active badge + desktop click re-focuses input
+    const beforePreviewFocus = focusCount;
+    vertRow.click();
+    assert.equal(paletteBackdrop.classList.contains('hidden'), false);
+    assert.ok(paletteList.querySelector('[data-command-id="sub-back"]'));
+    assert.equal(paletteList.querySelector('[data-command-id="set-orientation:auto"]').querySelector('.bt-badge'), null);
+    assert.equal(paletteList.querySelector('[data-command-id="set-orientation:vertical"]').querySelector('.bt-badge').textContent, 'Active');
+    assert.equal(focusCount, beforePreviewFocus + 1);
+
+    // Exiting sub-view via ← Back restores query, scrollTop, and highlighted entryId before scrollIntoView
+    paletteList.querySelector('[data-command-id="sub-back"]').click();
+    assert.equal(paletteSearch.value, 'dock');
+    assert.equal(paletteList.scrollTop, 96);
+    assert.equal(paletteList.querySelector('[data-command-id="sub-dock-orientation"]').classList.contains('bt-palette-item-active'), true);
+
+    // 3. Fallback clamp when saved entry row disappears or list shrinks before exiting sub-menu (Review Focus #3)
+    paletteSearch.value = '';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    paletteList.querySelector('[data-command-id="sub-dock-position"]').click();
+    ui.update({ url: 'file:///tmp/no-match.html' }); // shrinks root item count when returning
+    paletteSearch.dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
+    assert.equal(paletteBackdrop.classList.contains('hidden'), false);
+    assert.ok(paletteList.querySelector('.bt-palette-item-active'), 'Fallback clamped index must keep a valid active row');
+
+    // 4. Touch pointerdown suppresses auto-focus on tap, while subsequent mouse click focuses (Review Focus #4)
+    ui.update({ url: 'https://musicbrainz.org/release/123' });
+    ui.openPalette();
+    const focusBeforeTouch = focusCount;
+    const hoverRowForTouch = paletteList.querySelector('[data-command-id="toggle-folder-hover"]');
+    paletteList.dispatchEvent({ type: 'pointerdown', pointerType: 'touch', bubbles: true });
+    hoverRowForTouch.click();
+    assert.equal(focusCount, focusBeforeTouch, 'Touch tap must NOT pop up virtual keyboard via focus()');
+
+    paletteList.dispatchEvent({ type: 'pointerdown', pointerType: 'mouse', bubbles: true });
+    paletteList.querySelector('[data-command-id="toggle-folder-hover"]').click();
+    assert.equal(focusCount, focusBeforeTouch + 1, 'Desktop mouse click must restore focus to #palette-search');
 
     ui.destroy();
 });
