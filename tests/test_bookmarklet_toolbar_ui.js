@@ -840,7 +840,7 @@ test('Toolbar renders displayLabel, ⚠ indicator for removed scripts, folder dr
     ui.destroy();
 });
 
-test('Command Palette groups Recently Run, Matching Library, and searchable Open Settings action with ArrowDown/ArrowUp/Enter navigation', () => {
+test('Command Palette groups Recently Run, Scripts, Commands, Settings, and searchable Open Manager action with ArrowDown/ArrowUp/Enter navigation', () => {
     const { doc, win } = createDomEnvironment();
     const ranScripts = [];
     const ui = UI.createToolbarUI({
@@ -860,7 +860,7 @@ test('Command Palette groups Recently Run, Matching Library, and searchable Open
     const searchInput = overlayRoot.getElementById('palette-search');
 
     const groupHeaders = paletteList.querySelectorAll('.bt-palette-group').map((g) => g.textContent);
-    assert.deepEqual(groupHeaders, ['Recently Run', 'Matching Library', 'Actions']);
+    assert.deepEqual(groupHeaders, ['Recently Run', 'Scripts', 'Commands', 'Settings']);
 
     const items = paletteList.querySelectorAll('.bt-palette-item');
     assert.ok(items.length >= 6);
@@ -3612,12 +3612,12 @@ test('Command Palette supports command/action queries (#3), omits @match desc fa
     const withDescRow = paletteList.querySelector('[data-script-id="pack:chaban-bookmarklets/withdesc"]');
     assert.equal(withDescRow.querySelector('.bt-subtitle').textContent, 'Useful helper description');
 
-    // 3. #3 Querying "command" or "action" returns Actions command rows
+    // 3. #3 Querying "command" or "action" returns Commands rows
     for (const kw of ['command', 'action']) {
         paletteSearch.value = kw;
         paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
         const cmdRows = paletteList.querySelectorAll('.bt-palette-item').filter((el) => el.dataset.commandId);
-        assert.ok(cmdRows.length >= 5, `Query "${kw}" should surface Actions command rows`);
+        assert.ok(cmdRows.length >= 5, `Query "${kw}" should surface Commands rows`);
     }
 
     // 4. Drill-down sub-view + Esc step-back (Review Focus #4) + selection closes palette
@@ -3778,6 +3778,141 @@ test('Command Palette keeps settings open in place, restores sub-menu entry poin
     paletteList.dispatchEvent({ type: 'pointerdown', pointerType: 'mouse', bubbles: true });
     paletteList.querySelector('[data-command-id="toggle-folder-hover"]').click();
     assert.equal(focusCount, focusBeforeTouch + 1, 'Desktop mouse click must restore focus to #palette-search');
+
+    ui.destroy();
+});
+
+test('Command Palette supports colon search namespaces, synced filter chips, clean Commands badges, and Settings section grouping', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({ url: 'https://musicbrainz.org/release/123/edit' }),
+        callbacks: {},
+    });
+
+    ui.openPalette();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const paletteSearch = overlayRoot.getElementById('palette-search');
+    const paletteList = overlayRoot.getElementById('palette-list');
+    const paletteChips = overlayRoot.getElementById('palette-chips');
+
+    let focusCount = 0;
+    const origFocus = paletteSearch.focus.bind(paletteSearch);
+    paletteSearch.focus = (...args) => {
+        focusCount += 1;
+        return origFocus(...args);
+    };
+
+    // 1. Placeholder, section labels, and Commands/Settings badges
+    assert.equal(paletteSearch.placeholder, 'Search scripts, commands, or settings…');
+    assert.ok(paletteChips, 'Expected #palette-chips bar above list');
+    assert.equal(paletteChips.classList.contains('hidden'), false);
+
+    const rootGroups = paletteList.querySelectorAll('.bt-palette-group').map((g) => g.textContent);
+    assert.deepEqual(rootGroups, ['Recently Run', 'Scripts', 'Commands', 'Settings']);
+
+    for (const cmdId of ['open-manager', 'open-settings', 'new-local-script', 'open-export', 'open-import']) {
+        const row = paletteList.querySelector(`[data-command-id="${cmdId}"]`);
+        assert.ok(row, `Expected command row ${cmdId}`);
+        assert.equal(row.querySelector('.bt-badge'), null, `Command row ${cmdId} must omit redundant "Command" badge`);
+    }
+
+    const dockSiteRow = paletteList.querySelector('[data-command-id="toggle-dock-site"]');
+    assert.equal(dockSiteRow.querySelector('.bt-badge').textContent, 'Shown');
+    dockSiteRow.click();
+    assert.equal(paletteList.querySelector('[data-command-id="toggle-dock-site"]').querySelector('.bt-badge').textContent, 'Hidden');
+    paletteList.querySelector('[data-command-id="toggle-dock-site"]').click();
+    assert.equal(paletteList.querySelector('[data-command-id="toggle-default-visible"]').querySelector('.bt-badge').textContent, 'Shown');
+    assert.equal(paletteList.querySelector('[data-command-id="sub-dock-orientation"]').querySelector('.bt-badge').textContent, 'Auto');
+    assert.equal(paletteList.querySelector('[data-command-id="record-hotkey"]').querySelector('.bt-badge').textContent, 'Alt+B');
+
+    // Direct-search setting options sit under 'Settings' (no 'Settings Options' group) and omit 'Set' badge on inactive options
+    paletteSearch.value = 'bottom';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.deepEqual(paletteList.querySelectorAll('.bt-palette-group').map((g) => g.textContent), ['Settings']);
+    assert.equal(paletteList.querySelector('[data-command-id="set-position:bottom-right"]').querySelector('.bt-badge'), null);
+    assert.equal(paletteList.querySelector('[data-command-id="set-position:bottom-center"]').querySelector('.bt-badge').textContent, 'Active');
+
+    // 2. Colon namespaces and bidirectional chip sync
+    const getActiveChipScope = () => {
+        const activeChip = paletteChips.querySelector('.bt-palette-chip-active');
+        return activeChip ? activeChip.dataset.chipScope : null;
+    };
+    assert.equal(getActiveChipScope(), 'all');
+
+    // settings: shows Settings toggles + sub-menus + direct-search options even with empty term
+    paletteSearch.value = 'settings:';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(getActiveChipScope(), 'settings');
+    assert.deepEqual(paletteList.querySelectorAll('.bt-palette-group').map((g) => g.textContent), ['Settings']);
+    assert.ok(paletteList.querySelector('[data-command-id="toggle-folder-hover"]'));
+    assert.ok(paletteList.querySelector('[data-command-id="set-orientation:vertical"]'));
+
+    // settings:vertical narrows direct-search options inside Settings
+    paletteSearch.value = 'settings:vertical';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.ok(paletteList.querySelector('[data-command-id="set-orientation:vertical"]'));
+    assert.equal(paletteList.querySelector('[data-command-id="set-position:top-left"]'), null);
+
+    // set: alias syncs Settings chip
+    paletteSearch.value = 'set:click';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(getActiveChipScope(), 'settings');
+    assert.ok(paletteList.querySelector('[data-command-id="set-expand:click"]'));
+
+    // commands:, cmd:, action: filter only Commands
+    for (const q of ['commands:', 'cmd:import', 'action:export']) {
+        paletteSearch.value = q;
+        paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+        assert.equal(getActiveChipScope(), 'commands');
+        assert.deepEqual(paletteList.querySelectorAll('.bt-palette-group').map((g) => g.textContent), ['Commands']);
+    }
+
+    // scripts:, script:, recent:, local: filter scripts and highlight Scripts chip
+    paletteSearch.value = 'scripts:';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(getActiveChipScope(), 'scripts');
+    assert.deepEqual(paletteList.querySelectorAll('.bt-palette-group').map((g) => g.textContent), ['Recently Run', 'Scripts']);
+
+    paletteSearch.value = 'script:pseudo';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.ok(paletteList.querySelector('[data-script-id="pack:chaban-bookmarklets/pseudo_release"]'));
+
+    paletteSearch.value = 'recent:';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(getActiveChipScope(), 'scripts');
+    assert.deepEqual(paletteList.querySelectorAll('.bt-palette-group').map((g) => g.textContent), ['Recently Run']);
+    assert.ok(paletteList.querySelector('[data-script-id="pack:chaban-bookmarklets/approve_all"]'));
+
+    paletteSearch.value = 'local:';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(getActiveChipScope(), 'scripts');
+    const localIds = paletteList.querySelectorAll('.bt-palette-item').map((el) => el.dataset.scriptId);
+    assert.deepEqual(localIds, ['local:tracklist']);
+
+    // 3. Clicking chips preserves term, updates input prefix, respects touch focus guard, and hides chips in sub-views
+    paletteSearch.value = 'settings: dock';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    const focusBeforeMouseChip = focusCount;
+    paletteChips.dispatchEvent({ type: 'pointerdown', pointerType: 'mouse', bubbles: true });
+    paletteChips.querySelector('[data-chip-scope="all"]').click();
+    assert.equal(paletteSearch.value, 'dock');
+    assert.equal(getActiveChipScope(), 'all');
+    assert.equal(focusCount, focusBeforeMouseChip + 1);
+
+    const focusBeforeTouchChip = focusCount;
+    paletteChips.dispatchEvent({ type: 'pointerdown', pointerType: 'touch', bubbles: true });
+    paletteChips.querySelector('[data-chip-scope="settings"]').click();
+    assert.equal(paletteSearch.value, 'settings: dock');
+    assert.equal(getActiveChipScope(), 'settings');
+    assert.equal(focusCount, focusBeforeTouchChip, 'Touch tap on filter chip must not trigger virtual keyboard focus()');
+
+    // Entering drill-down sub-view hides #palette-chips; ← Back restores it
+    paletteList.querySelector('[data-command-id="sub-dock-orientation"]').click();
+    assert.equal(paletteChips.classList.contains('hidden'), true);
+    paletteList.querySelector('[data-command-id="sub-back"]').click();
+    assert.equal(paletteChips.classList.contains('hidden'), false);
 
     ui.destroy();
 });
