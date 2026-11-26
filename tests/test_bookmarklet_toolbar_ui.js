@@ -3758,13 +3758,26 @@ test('Command Palette keeps settings open in place, restores sub-menu entry poin
     assert.equal(paletteList.querySelector('[data-command-id="sub-dock-orientation"]').classList.contains('bt-palette-item-active'), true);
 
     // 3. Fallback clamp when saved entry row disappears or list shrinks before exiting sub-menu (Review Focus #3)
+    paletteSearch.value = 'bottom center';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    const subPosForFallback = paletteList.querySelector('[data-command-id="sub-dock-position"]');
+    assert.ok(subPosForFallback);
+    subPosForFallback.click();
+    paletteList.querySelector('[data-command-id="set-position:top-right"]').click();
+    // Exiting sub-view restores query 'bottom center'; sub-dock-position now has badge 'Top Right' so its entryId disappears
+    paletteSearch.dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
+    assert.equal(paletteBackdrop.classList.contains('hidden'), false);
+    assert.equal(Boolean(paletteList.querySelector('[data-command-id="sub-dock-position"]')), false);
+    assert.ok(paletteList.querySelector('.bt-palette-item-active'), 'Fallback clamped index must keep a valid active row when entryId disappears');
+
+    // Also clamp safely when URL changes and root item count shrinks before exiting
     paletteSearch.value = '';
     paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
     paletteList.querySelector('[data-command-id="sub-dock-position"]').click();
-    ui.update({ url: 'file:///tmp/no-match.html' }); // shrinks root item count when returning
+    ui.update({ url: 'file:///tmp/no-match.html' });
     paletteSearch.dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
     assert.equal(paletteBackdrop.classList.contains('hidden'), false);
-    assert.ok(paletteList.querySelector('.bt-palette-item-active'), 'Fallback clamped index must keep a valid active row');
+    assert.ok(paletteList.querySelector('.bt-palette-item-active'), 'Clamped index must remain valid after URL change');
 
     // 4. Touch pointerdown suppresses auto-focus on tap, while subsequent mouse click focuses (Review Focus #4)
     ui.update({ url: 'https://musicbrainz.org/release/123' });
