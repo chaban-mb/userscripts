@@ -689,3 +689,231 @@ test('executeScriptInPage 3-tier fallback: inline -> blob URL -> GM.addElement l
         assert.equal(gmCalled, false);
     }
 });
+
+test('executeScriptInPage detects Tier 3 GM.addElement CSP block, cascades to Tier 4 win.Function, and avoids silent failures', async () => {
+    // 1. Tier 3 gmAddElement triggers async securitypolicyviolation without win.Function -> surfaces CSP error via onError (no silent failure)
+    {
+        const doc = createScriptCapableDoc(createMockMBDocument({ includeHeader: false }));
+        const win = createMockWindow();
+        const errors = [];
+        win.Blob = class MockBlob { constructor(parts) { this.parts = parts; } };
+        win.URL = {
+            createObjectURL() { return 'blob:https://github.com/blocked'; },
+            revokeObjectURL() {},
+        };
+
+        doc.head._onAppendChild = (el) => {
+            if (!el.src) {
+                doc.dispatchEvent({
+                    type: 'securitypolicyviolation',
+                    blockedURI: 'inline',
+                    violatedDirective: 'script-src',
+                    effectiveDirective: 'script-src',
+                });
+            } else {
+                setTimeout(() => el.dispatchEvent({ type: 'error' }), 5);
+            }
+        };
+
+        Adapters.executeScriptInPage('javascript:window.__gh=1', {
+            doc,
+            win,
+            gmAddElement: () => {
+                setTimeout(() => {
+                    doc.dispatchEvent({
+                        type: 'securitypolicyviolation',
+                        blockedURI: 'inline',
+                        violatedDirective: 'script-src-elem',
+                        effectiveDirective: 'script-src-elem',
+                    });
+                }, 5);
+            },
+            onError: (msg) => errors.push(msg),
+        });
+
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(errors.length, 1);
+        assert.match(errors[0], /Blocked by page Content Security Policy/i);
+        assert.equal(doc._listeners.get('securitypolicyviolation')?.size || 0, 0);
+    }
+
+    // 2. Tiers 1-3 all blocked by CSP -> Tier 4 win.Function succeeds in userscript world (0 errors)
+    {
+        const doc = createScriptCapableDoc(createMockMBDocument({ includeHeader: false }));
+        const win = createMockWindow();
+        const errors = [];
+        let executedWithThis = null;
+        win.Blob = class MockBlob { constructor(parts) { this.parts = parts; } };
+        win.URL = {
+            createObjectURL() { return 'blob:https://github.com/blocked'; },
+            revokeObjectURL() {},
+        };
+        win.Function = function MockFunction(body) {
+            return function compiled() {
+                executedWithThis = { thisVal: this, body };
+            };
+        };
+
+        doc.head._onAppendChild = (el) => {
+            if (!el.src) {
+                doc.dispatchEvent({
+                    type: 'securitypolicyviolation',
+                    blockedURI: 'inline',
+                    violatedDirective: 'script-src',
+                    effectiveDirective: 'script-src',
+                });
+            } else {
+                setTimeout(() => el.dispatchEvent({ type: 'error' }), 5);
+            }
+        };
+
+        Adapters.executeScriptInPage('javascript:window.__ok=99', {
+            doc,
+            win,
+            gmAddElement: () => {
+                setTimeout(() => {
+                    doc.dispatchEvent({
+                        type: 'securitypolicyviolation',
+                        blockedURI: 'inline',
+                        violatedDirective: 'script-src-elem',
+                        effectiveDirective: 'script-src-elem',
+                    });
+                }, 5);
+            },
+            onError: (msg) => errors.push(msg),
+        });
+
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(errors.length, 0);
+        assert.equal(executedWithThis?.thisVal, win);
+        assert.equal(executedWithThis?.body, 'window.__ok=99');
+    }
+
+    // 3. Tier 4 win.Function throws EvalError (main-world unsafe-eval blocked) -> reports original CSP reason;
+    //    if body throws runtime Error -> reports runtime Error message
+    for (const caseSpec of [
+        {
+            name: 'EvalError',
+            throwErr: () => new EvalError("Refused to evaluate a string as JavaScript because 'unsafe-eval' is not allowed."),
+            expectMatch: /Blocked by page Content Security Policy/i,
+        },
+        {
+            name: 'RuntimeError',
+            throwErr: () => new TypeError('Cannot read x'),
+            expectMatch: /Cannot read x/,
+        },
+    ]) {
+        const doc = createScriptCapableDoc(createMockMBDocument({ includeHeader: false }));
+        const win = createMockWindow();
+        const errors = [];
+        win.Function = function MockFunction() {
+            throw caseSpec.throwErr();
+        };
+        doc.head._onAppendChild = () => {
+            doc.dispatchEvent({
+                type: 'securitypolicyviolation',
+                blockedURI: 'inline',
+                violatedDirective: 'script-src',
+                effectiveDirective: 'script-src',
+            });
+        };
+        Adapters.executeScriptInPage('javascript:void 0', {
+            doc,
+            win,
+            onError: (msg) => errors.push(msg),
+        });
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(errors.length, 1, `Expected 1 error for ${caseSpec.name}`);
+        assert.match(errors[0], caseSpec.expectMatch);
+    }
+
+    // 4. Tier 3 async Promise rejection cascades to Tier 4; Tier 3 sync runtime error does NOT cascade
+    {
+        const doc = createScriptCapableDoc(createMockMBDocument({ includeHeader: false }));
+        const win = createMockWindow();
+        const errors = [];
+        let fnCalled = false;
+        win.Function = function MockFunction() {
+            return () => {
+                fnCalled = true;
+            };
+        };
+        doc.head._onAppendChild = () => {
+            doc.dispatchEvent({
+                type: 'securitypolicyviolation',
+                blockedURI: 'inline',
+                violatedDirective: 'script-src',
+                effectiveDirective: 'script-src',
+            });
+        };
+
+        Adapters.executeScriptInPage('javascript:void 0', {
+            doc,
+            win,
+            gmAddElement: () => Promise.reject(new Error('GM addElement async fail')),
+            onError: (msg) => errors.push(msg),
+        });
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(fnCalled, true);
+        assert.equal(errors.length, 0);
+
+        // Tier 3 runtime JS error must NOT cascade to Tier 4
+        let fnCalledOnRuntimeErr = false;
+        const errors2 = [];
+        win.Function = function MockFunction() {
+            return () => {
+                fnCalledOnRuntimeErr = true;
+            };
+        };
+        Adapters.executeScriptInPage('javascript:void 0', {
+            doc,
+            win,
+            gmAddElement: () => {
+                win.dispatchEvent({ type: 'error', message: 'Uncaught ReferenceError: tier3boom' });
+            },
+            onError: (msg) => errors2.push(msg),
+        });
+        await new Promise((r) => setTimeout(r, 40));
+        assert.equal(fnCalledOnRuntimeErr, false);
+        assert.equal(errors2.length, 1);
+        assert.match(errors2[0], /tier3boom/);
+    }
+
+    // 5. Real-browser sentinel fallback: when HTMLScriptElement & currentScript exist and
+    //    script never sets data-bt-exec="1" AND no securitypolicyviolation arrives, cascades cleanly after ~40ms
+    {
+        const origDoc = createScriptCapableDoc(createMockMBDocument({ includeHeader: false }));
+        origDoc.head._onAppendChild = (el) => {
+            if (el.src) {
+                setTimeout(() => el.dispatchEvent({ type: 'error' }), 5);
+            }
+        };
+        const doc = {
+            ...origDoc,
+            currentScript: null,
+            createElement(tag) {
+                const el = origDoc.createElement(tag);
+                el.getAttribute = (k) => el.attributes[k] || null;
+                return el;
+            },
+        };
+        const win = createMockWindow();
+        win.HTMLScriptElement = function HTMLScriptElement() {};
+        let fnExecuted = false;
+        const errors = [];
+        win.Function = function MockFunction() {
+            return () => {
+                fnExecuted = true;
+            };
+        };
+
+        Adapters.executeScriptInPage('javascript:void 0', {
+            doc,
+            win,
+            onError: (msg) => errors.push(msg),
+        });
+        await new Promise((r) => setTimeout(r, 120));
+        assert.equal(fnExecuted, true);
+        assert.equal(errors.length, 0);
+    }
+});
