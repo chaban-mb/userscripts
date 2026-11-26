@@ -16,20 +16,19 @@ Manager-agnostic procedures for scaffolding, menu commands, and publishing users
 
 ## Scaffolding
 
-Initialize a new userscript from the repository template:
+Initialize a new userscript via the workflow CLI:
 
 ```bash
 python tools/workflow.py init "<Script Name>" [--description "..."] [--branch]
 ```
 
-This automatically:
+This command creates:
 
-- Scaffolds `src/<Script Name>.user.js` from `templates/userscript.template.js` with complete metadata headers.
-- Scaffolds `docs/descriptions/<Script Name>.md` from `templates/description.template.md`.
-- Registers the canonical slug in `commit-scopes.md` (managed by the `git-workflow` skill / `tools/workflow.py init`).
-- Optionally creates and checks out the topic branch `<slug>/feat/initial-setup` off `dev`.
+- `src/<Script Name>.user.js`: Complete repository metadata headers (`@namespace`, `@version 1.0.0`, `@tag ai-created`, `@author`, `@license`, `@homepageURL`, `@supportURL`, `@updateURL`, `@downloadURL`), async IIFE closure, and structured `log` helper.
+- `docs/descriptions/<Script Name>.md`: Companion Markdown description starting with a one-paragraph overview followed by `## Features` and `## Usage` sections (no top-level `# Title` heading is needed once edited, as `docs/USERSCRIPTS.md` and `publish-info` generate headings from `@name`).
+- Canonical commit/branch slug registration in `commit-scopes.md` (deriving `mb-*` for `MusicBrainz *` and `lb-*` for `ListenBrainz *`), plus an optional `<slug>/feat/initial-setup` topic branch off `dev` when `--branch` is passed.
 
-**Done when:** `src/<Script Name>.user.js` and `docs/descriptions/<Script Name>.md` exist and the slug is registered in `commit-scopes.md`.
+**Done when:** `python tools/workflow.py init` exits `0`, `src/<Script Name>.user.js` and `docs/descriptions/<Script Name>.md` exist, and the slug is registered in `commit-scopes.md`.
 
 ## Menu Commands (`GM.registerMenuCommand`)
 
@@ -86,12 +85,27 @@ Read [`references/userscript_grant_architecture.md`](references/userscript_grant
 - **NEVER** assume Tampermonkey's `GM_*` / `GM.*` auto-aliasing works in Violentmonkey — VM strictly enforces the exact `@grant` syntax declared in the root script header (even for `@require`d libraries).
 - **NEVER** blindly search-and-replace `GM_` with `GM.` without auditing callers for `await` — GM4 storage (`GM.getValue`, `GM.setValue`) returns a `Promise`, which is always truthy in conditionals if unawaited.
 
-## Publishing Assistant
+## Publishing Assistant (Post-Release Only)
+
+If the script has been tested, signed off by the user, released to `main`, and the user is ready for public announcement on Greasy Fork or the MetaBrainz Discourse forum, run:
 
 ```bash
 python tools/workflow.py publish-info "<Script Name>" [--greasyfork-id <id>]
 ```
 
-Displays Greasy Fork sync URLs and generates formatted Discourse forum announcement drafts with `[grid]` screenshot galleries.
+Skip `publish-info` during initial planning, scaffolding, and active development.
 
-**Done when:** `publish-info` outputs the Greasy Fork sync URLs and announcement draft.
+**Done when:** `publish-info` outputs the Greasy Fork sync URLs (`dist` code sync URL + `main` Markdown description sync URL) and the formatted Discourse announcement draft.
+
+## NEVER Rules
+
+- **NEVER read `tools/*.py` or `templates/*` source files into context to learn how CLI commands, slug generation, or description formatting work** — execute the documented `python tools/workflow.py <subcommand>` commands (or pass `--help` if a flag is unclear). If a tool command fails or behaves unexpectedly, **stop and report the issue to the user** before inspecting or modifying tool internals.
+- **NEVER run or plan around `publish-info` before user sign-off and release to `main`** — `publish-info` is strictly the final post-release step for public Greasy Fork and Discourse announcements.
+
+## Common Rationalizations
+
+| Rationalization | Reality / Required Action |
+| :--- | :--- |
+| "I'll read `tools/workflow.py`, `tools/build_list.py`, or `templates/*` to see how slugs, headers, or descriptions work before planning." | The Scaffolding section above defines the exact output contract. Run `python tools/workflow.py init` when ready to scaffold; if a tool command fails, stop and report to the user. |
+| "I should check `publish-info` formatting while scaffolding or planning a new script." | `publish-info` comes last, only after the user signs off on the script and releases it to `main`. |
+| "Tampermonkey aliases `GM_*` and `GM.*`, so I don't need to check `@grant` syntax." | Violentmonkey strictly enforces exact `@grant` names across the root header and `@require`d libraries, and `GM.getValue` returns a `Promise` that must be `await`ed. |

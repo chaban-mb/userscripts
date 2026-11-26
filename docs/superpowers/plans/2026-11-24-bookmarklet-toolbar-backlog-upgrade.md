@@ -33,10 +33,12 @@
 ### Task 1: Core Settings Schema, Visibility Migration & Layout Matching Helper
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarCore.js:557-610, 1370-1404`
 - Test: `tests/test_bookmarklet_toolbar_core.js`
 
 **Interfaces:**
+
 - Consumes: `getSiteOrigin(url)`, `normalizeOriginMap(raw, validator)`, `scriptMatchesUrl(script, url)`, `getVisibleLayoutForUrl(layout, scriptsMap, url)` (existing in `BookmarkletToolbarCore.js`).
 - Produces (exported on `BookmarkletToolbarCore`):
   - `normalizeSettings(raw)` returning normalized settings including `dockDefaultVisible: boolean` (default `true`), `dockSiteVisibility: { [origin]: 'shown' | 'hidden' }` (migrating legacy `dockSiteHidden[origin] === true` → `'hidden'`, omitting `dockSiteHidden` from normalized output), `folderHoverOpen: boolean` (default `false`), `keepFolderOpenAfterRun: boolean` (default `false`).
@@ -48,6 +50,7 @@
 - [ ] **Step 1: Write failing unit tests in `tests/test_bookmarklet_toolbar_core.js`**
 
 Add test cases covering:
+
 - `normalizeSettings` defaults (`dockDefaultVisible: true`, `dockSiteVisibility: {}`, `folderHoverOpen: false`, `keepFolderOpenAfterRun: false`) and legacy migration of `dockSiteHidden: { 'https://a.test': true, 'https://b.test': false }` → `dockSiteVisibility: { 'https://a.test': 'hidden' }` without overwriting explicit `dockSiteVisibility` entries.
 - `isDockVisibleOnOrigin` and `shouldMountToolbar` across `dockDefaultVisible: true | false` with `'shown'`, `'hidden'`, and unset origin overrides.
 - `toggleDockSiteVisibility`: toggling `'https://a.test'` hidden then back to shown deletes `'https://a.test'` from `dockSiteVisibility` (so flipping `dockDefaultVisible` to `false` hides it); toggling with empty/non-HTTP(S) origin returns unchanged normalized settings (Review Focus #2, #3).
@@ -88,10 +91,12 @@ git commit -m "feat(bookmarklet-toolbar): add default dock visibility, folder se
 ### Task 2: Adapters 3-Tier Strict CSP Bookmarklet Execution Fallback Chain
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarAdapters.js:155-282`
 - Test: `tests/test_bookmarklet_toolbar_adapters.js`
 
 **Interfaces:**
+
 - Consumes: `normalizeBookmarkletCode`, Trusted Types `userjs-bt-toolbar` policy, optional `options.gmAddElement(parentNode, tagName, attrs)`.
 - Produces: `Adapters.executeScriptInPage(code, { doc, win, gmAddElement, onError }) -> { ok: boolean, error: string | null }` with 3-tier fallback:
   1. Tier 1: inline `<script>` (`textContent`, Trusted Types `createScript`).
@@ -101,6 +106,7 @@ git commit -m "feat(bookmarklet-toolbar): add default dock visibility, folder se
 - [ ] **Step 1: Write failing unit tests in `tests/test_bookmarklet_toolbar_adapters.js`**
 
 Add test cases covering:
+
 - Tier 1 inline succeeds → does NOT call `URL.createObjectURL` or `gmAddElement`.
 - Tier 1 blocked by `script-src` `securitypolicyviolation` (`blockedURI: 'inline'`, both synchronous and asynchronous) → falls back to Tier 2 `blob:` `<script src="blob:...">` (uses `trustedTypes.createPolicy('userjs-bt-toolbar', { createScript, createScriptURL })` when `trustedTypes` exists), revokes `blob:` URL on `load`, does NOT call `gmAddElement`, does NOT call `onError`.
 - Tier 1 blocked AND Tier 2 `blob:` blocked (`error` or `script-src` CSP violation) with `gmAddElement` provided → revokes `blob:` URL and calls `gmAddElement(mountContainer, 'script', { textContent: normalizedCode })` once.
@@ -139,16 +145,19 @@ git commit -m "feat(bookmarklet-toolbar): add 3-tier CSP script execution fallba
 ### Task 3: Entry Script `@noframes`, Top-Frame Guard, `@grant GM.addElement` & Menu Commands
 
 **Files:**
+
 - Modify: `src/Site Bookmarklet Toolbar.user.js:1-65, 223-346`
 - Test: `tests/test_site_bookmarklet_toolbar_entry.js`
 
 **Interfaces:**
+
 - Consumes: `Core.toggleDockSiteVisibility(settings, origin)` (Task 1), `Adapters.executeScriptInPage(code, { doc, win, gmAddElement, onError })` (Task 2), `UI.createToolbarUI({ doc, win, gmAddElement, initialState, callbacks })` + `ui.openSettings()` (Tasks 4 & 6; graceful fallback if `openSettings` not yet called in older UI mocks).
 - Produces: Userscript header with `// @noframes` and `// @grant GM.addElement`; runtime top-frame guard; `GM.registerMenuCommand` entries `'Open Command Palette'`, `'Open Bookmarklet Manager'`, `'Open Settings'`, and symmetric `'Toggle Dock on This Site'`.
 
 - [ ] **Step 1: Write failing unit tests in `tests/test_site_bookmarklet_toolbar_entry.js`**
 
 Add test cases covering:
+
 - Userscript header metadata includes `// @noframes` and `// @grant       GM.addElement`.
 - Runtime guard exits early without registering menu commands or mounting UI when `win.self !== win.top` (and when accessing `win.top` throws a cross-origin `SecurityError`).
 - `GM.addElement` (when present) is forwarded as `gmAddElement` to both `UI.createToolbarUI` and `Adapters.executeScriptInPage` (and `null` when absent).
@@ -185,10 +194,12 @@ git commit -m "feat(bookmarklet-toolbar): add @noframes guard, GM.addElement for
 ### Task 4: UI CSP-Safe Shadow DOM Styling (`adoptedStyleSheets`) & Mobile Dock/Sub-Modal/Touch Fixes
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js:101-155, 410-505, 1080-1145, 2425-2445, 2639-2792, 2829-2845, 3503-3526`
 - Test: `tests/test_bookmarklet_toolbar_ui.js`
 
 **Interfaces:**
+
 - Consumes: `options.gmAddElement` passed to `UI.createToolbarUI(options)`.
 - Produces:
   - `mountShadowStyles(shadowRoot, cssText, gmAddElement)` helper (primary: `new CSSStyleSheet()` + `replaceSync` + `adoptedStyleSheets`; fallback 1: `<style>` for non-constructable mock DOMs; fallback 2 last resort: `gmAddElement(shadowRoot, 'style', { textContent: cssText })`).
@@ -198,6 +209,7 @@ git commit -m "feat(bookmarklet-toolbar): add @noframes guard, GM.addElement for
 - [ ] **Step 1: Write failing unit tests in `tests/test_bookmarklet_toolbar_ui.js`**
 
 Add test cases covering:
+
 - **#10 CSP styling:** When `win.CSSStyleSheet` and `shadowRoot.adoptedStyleSheets` are available, `toolbarShadow` and `overlayShadow` use `adoptedStyleSheets` with zero `<style>` elements appended; `applyDockPosition` sets `data-snap-zone` attribute and never writes `style.cssText` (live drag sets only individual `style.transform`, cleared on drop); when `CSSStyleSheet` is unavailable and `<style>` throws, falls back to `gmAddElement(shadowRoot, 'style', { textContent })`.
 - **#2 Dock outer button polish:** Horizontal dock CSS gives `.bt-btn-dark` pill-matched border-radius and balanced horizontal capsule padding without changing `[⚡]` anchor geometry.
 - **#7 Mobile `*-center` overflow:** `getViewportSize()` uses `Math.min` across positive `win.innerWidth`, `doc.documentElement.clientWidth`, and `win.visualViewport.width`; `.bt-dock-items-bar` CSS uses `position: fixed; left: 50%; translate: -50% 0; max-width: calc(100vw - 24px);` instead of `position: absolute` inside the `36px` `.bt-dock-center` wrapper.
@@ -235,16 +247,19 @@ git commit -m "fix(bookmarklet-toolbar): adopt CSP-safe Shadow DOM stylesheets a
 ### Task 5: UI Input Keystroke Isolation, Hover Ergonomics & Global Folder Settings
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js:410-560, 2400-2430, 2807-2880, 3030-3155, 4275-4285, 6074-6100`
 - Test: `tests/test_bookmarklet_toolbar_ui.js`
 
 **Interfaces:**
+
 - Consumes: `state.settings.folderHoverOpen`, `state.settings.keepFolderOpenAfterRun` (Task 1).
 - Produces: Bubble-phase editable-target keystroke isolation on `overlayHost`/`overlayShadow`, `HOVER_COLLAPSE_DELAY_MS = 400`, `FOLDER_HOVER_INTENT_MS = 120`, `FOLDER_CLOSE_GRACE_MS = 250`, expanded-only `12px` hover buffer CSS, and timer cleanup in `destroy()`.
 
 - [ ] **Step 1: Write failing unit tests in `tests/test_bookmarklet_toolbar_ui.js`**
 
 Add test cases covering:
+
 - **#1 Input keystroke isolation (Review Focus #5):** Dispatching `keydown`, `keyup`, `keypress` (e.g. `'j'`, `'/'`, `' '`) from `#palette-search`, `#mgr-search`, and `#ed-code` calls `stopPropagation()` so a host `doc` listener never receives them, while `Escape` still closes the overlay and `recordingHotkey` still captures shortcuts.
 - **#15 `keepFolderOpenAfterRun`:** When `keepFolderOpenAfterRun: true`, running a script inside a folder dropdown or inside `More »` keeps `state.openDropdownId` open (while running a script from Command Palette still closes the palette); when `false` (default), running closes the dropdown.
 - **#16 `folderHoverOpen`:** When `folderHoverOpen: true`, hovering a folder button or `More »` opens its dropdown after `~120ms` (cancelled if `mouseleave` fires before `120ms`); click/tap still toggles open/closed; ignored within `400ms` of touch pointer events.
@@ -281,10 +296,12 @@ git commit -m "feat(bookmarklet-toolbar): isolate input keystrokes, add folder h
 ### Task 6: Standalone `⚙ Settings` Modal, Streamlined Manager, Portrait Fix, Dimming & Pack Badges
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js:1320-1378, 1745-1785, 2586-2608, 3639-3840, 4280-4400, 4809-5640, 6009-6116`
 - Test: `tests/test_bookmarklet_toolbar_ui.js`
 
 **Interfaces:**
+
 - Consumes: `Core.isDockVisibleOnOrigin`, `Core.toggleDockSiteVisibility`, `Core.doesLayoutNodeMatchUrl`, `Core.scriptMatchesUrl` (Task 1).
 - Produces:
   - Standalone `#settings-backdrop` modal (`state.settingsOpen`, `openSettings()`, `closeSettings()`, `renderSettingsView()`), exposed as `ui.openSettings()`.
@@ -293,6 +310,7 @@ git commit -m "feat(bookmarklet-toolbar): isolate input keystrokes, add folder h
 - [ ] **Step 1: Write failing unit tests in `tests/test_bookmarklet_toolbar_ui.js`**
 
 Add test cases covering:
+
 - **#18/#14 Standalone `⚙ Settings` modal (Review Focus #3, #4):**
   - `ui.openSettings()` opens `#settings-backdrop` independently without opening `#manager-backdrop`; `Escape` closes Settings and leaves Manager closed.
   - Clicking `#btn-manager-settings` inside Manager opens `#settings-backdrop` over Manager; pressing `Escape` closes only Settings and leaves Manager open.
@@ -333,16 +351,19 @@ git commit -m "feat(bookmarklet-toolbar): extract standalone Settings modal, dim
 ### Task 7: Command Palette Fixes, Dual Footer Buttons & Drill-Down Inline Settings
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js:2364-2368, 3533-3638, 4343-4397, 4645-4808, 5985-6016`
 - Test: `tests/test_bookmarklet_toolbar_ui.js`
 
 **Interfaces:**
+
 - Consumes: `openManager()`, `openSettings()`, `openEditorModal(null)`, `openExportModal()`, `openImportModal()`, `setDockOrientation(v)`, `setDockExpandMode(v)`, `setDockSnapZone(v)`, `toggleDockOnCurrentSite()` (Tasks 4 & 6).
 - Produces: Command Palette footer with `#palette-open-manager` (`Manager`) and `#palette-open-settings` (`⚙ Settings`), `state.paletteSubView` (`null | 'dock-orientation' | 'dock-expand' | 'dock-position'`), drill-down sub-views with `← Back` and `Esc` step-back, and direct-search sub-option matching.
 
 - [ ] **Step 1: Write failing unit tests in `tests/test_bookmarklet_toolbar_ui.js`**
 
 Add test cases covering:
+
 - **#3 Query matching:** Typing `"command"` or `"action"` in `#palette-search` returns the `Actions` command rows instead of an empty list.
 - **#4 Description line:** A script with empty `description` renders no `.bt-subtitle` description line (does NOT fall back to `s.match.join(', ')`); a script with `description` renders it.
 - **#5 Pack badge:** With 1 pack installed, Command Palette script row `.bt-badge` displays `packMeta.name` with `title` attribute (never generic `'Pack'`).
@@ -382,17 +403,20 @@ git commit -m "feat(bookmarklet-toolbar): add Command Palette drill-down setting
 ### Task 8: Unmocked Headless Chrome E2E Verification, `dist/` Rebuild & Backlog Sync
 
 **Files:**
+
 - Modify: `tests/test_bookmarklet_toolbar_chrome_e2e.mjs`
 - Regenerate: `dist/Site Bookmarklet Toolbar.user.js` (via `python tools/build_dist.py`)
 - Modify: `docs/superpowers/specs/2026-11-22-bookmarklet-toolbar-backlog.md`
 
 **Interfaces:**
+
 - Consumes: All Wave 1 & Wave 2 deliverables in `src/` and `lib/` inlined via `buildInlinedUserscript()`.
 - Produces: Passing real-browser E2E scenarios for strict CSS CSP, Spotify-style `blob:` JS CSP, strict no-`blob:` JS CSP (unmocked!), iframe suppression, and non-viewport-meta mobile Firefox-equivalent layout/touch; synced `dist/Site Bookmarklet Toolbar.user.js`; checked-off backlog.
 
 - [ ] **Step 1: Add Headless Chrome E2E routes and test cases in `tests/test_bookmarklet_toolbar_chrome_e2e.mjs`**
 
 Add HTTP routes to `createTestServer()` and tests covering:
+
 1. `/csp-style-strict` (`Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'`): asserts dock and Manager/Settings modals render styled via `adoptedStyleSheets` with **zero** `style-src` CSP console violations.
 2. `/csp-script-blob` (`Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-eval' blob:; style-src 'self'`): asserts running a bookmarklet executes via `blob:` fallback **without** `GM.addElement` (sets a page global marker, no error toast).
 3. `/csp-script-strict` (`Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'`, **NO mocked `GM.addElement`**): asserts running a bookmarklet surfaces a real CSP error toast (does not silently succeed or mask the CSP error).
@@ -402,9 +426,11 @@ Add HTTP routes to `createTestServer()` and tests covering:
 - [ ] **Step 2: Rebuild `dist/` and run full verification suite**
 
 Run in one chained command:
+
 ```powershell
 python tools/build_dist.py; node --test tests/test_bookmarklet_toolbar_core.js tests/test_bookmarklet_toolbar_adapters.js tests/test_bookmarklet_toolbar_ui.js tests/test_site_bookmarklet_toolbar_entry.js; pytest tests/test_build_dist_sync.py; node --test tests/test_bookmarklet_toolbar_chrome_e2e.mjs
 ```
+
 Expected: ALL unit tests, `test_build_dist_sync.py`, and Headless Chrome E2E tests PASS with 0 failures.
 
 - [ ] **Step 3: Mark items #1–#18 completed in `docs/superpowers/specs/2026-11-22-bookmarklet-toolbar-backlog.md`**
