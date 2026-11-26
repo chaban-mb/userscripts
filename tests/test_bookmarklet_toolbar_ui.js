@@ -3917,6 +3917,140 @@ test('Command Palette supports colon search namespaces, synced filter chips, cle
     ui.destroy();
 });
 
+test('Command Palette handles PageDown, PageUp, Home, End, and Ctrl+Home/End with preventDefault and stopPropagation', () => {
+    const extraLocalScripts = {};
+    for (let i = 1; i <= 10; i += 1) {
+        extraLocalScripts[`local:extra-${i}`] = {
+            id: `local:extra-${i}`,
+            source: 'local',
+            name: `Extra Tool ${String(i).padStart(2, '0')}`,
+            description: `Helper ${i}`,
+            match: ['*://*.musicbrainz.org/*'],
+            code: 'void 0;',
+        };
+    }
+    const baseState = createSampleState();
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({
+            localScripts: { ...baseState.localScripts, ...extraLocalScripts },
+        }),
+        callbacks: {},
+    });
+
+    ui.openPalette();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const paletteSearch = overlayRoot.getElementById('palette-search');
+    const paletteList = overlayRoot.getElementById('palette-list');
+
+    const dispatchKey = (target, key, opts = {}) => {
+        let defaultPrevented = false;
+        let stopped = false;
+        const ev = {
+            type: 'keydown',
+            key,
+            ctrlKey: Boolean(opts.ctrlKey),
+            metaKey: Boolean(opts.metaKey),
+            altKey: Boolean(opts.altKey),
+            shiftKey: Boolean(opts.shiftKey),
+            bubbles: true,
+            target,
+            preventDefault() { defaultPrevented = true; },
+            stopPropagation() { stopped = true; },
+        };
+        target.dispatchEvent(ev);
+        return { defaultPrevented, stopped };
+    };
+
+    const activeIndex = () =>
+        paletteList.querySelectorAll('.bt-palette-item').findIndex((el) => el.classList.contains('bt-palette-item-active'));
+
+    const totalCount = paletteList.querySelectorAll('.bt-palette-item').length;
+    assert.ok(totalCount >= 20, `Expected >= 20 palette rows, got ${totalCount}`);
+    assert.equal(activeIndex(), 0);
+
+    // PageDown steps forward and prevents/stops propagation
+    const pd1 = dispatchKey(paletteSearch, 'PageDown');
+    assert.equal(pd1.defaultPrevented, true);
+    assert.equal(pd1.stopped, true);
+    const idxAfterPd1 = activeIndex();
+    assert.ok(idxAfterPd1 > 1 && idxAfterPd1 < totalCount - 1);
+
+    // Repeated PageDown clamps cleanly at last index without wrapping
+    for (let i = 0; i < 10; i += 1) {
+        dispatchKey(paletteSearch, 'PageDown');
+    }
+    assert.equal(activeIndex(), totalCount - 1);
+
+    // PageUp steps backward and clamps cleanly at 0
+    const pu1 = dispatchKey(paletteSearch, 'PageUp');
+    assert.equal(pu1.defaultPrevented, true);
+    assert.equal(pu1.stopped, true);
+    assert.ok(activeIndex() < totalCount - 1);
+
+    for (let i = 0; i < 10; i += 1) {
+        dispatchKey(paletteSearch, 'PageUp');
+    }
+    assert.equal(activeIndex(), 0);
+
+    // Home / End on empty search jump to first and last items
+    const endRes = dispatchKey(paletteSearch, 'End');
+    assert.equal(endRes.defaultPrevented, true);
+    assert.equal(endRes.stopped, true);
+    assert.equal(activeIndex(), totalCount - 1);
+
+    const homeRes = dispatchKey(paletteSearch, 'Home');
+    assert.equal(homeRes.defaultPrevented, true);
+    assert.equal(homeRes.stopped, true);
+    assert.equal(activeIndex(), 0);
+
+    // Non-empty search preserves plain Home/End for input caret, while Ctrl+End/Home navigate list
+    paletteSearch.value = 'extra';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    const filteredCount = paletteList.querySelectorAll('.bt-palette-item').length;
+    assert.equal(filteredCount, 10);
+    assert.equal(activeIndex(), 0);
+
+    const caretEnd = dispatchKey(paletteSearch, 'End');
+    assert.equal(caretEnd.defaultPrevented, false);
+    assert.equal(activeIndex(), 0);
+
+    const ctrlEnd = dispatchKey(paletteSearch, 'End', { ctrlKey: true });
+    assert.equal(ctrlEnd.defaultPrevented, true);
+    assert.equal(ctrlEnd.stopped, true);
+    assert.equal(activeIndex(), filteredCount - 1);
+
+    const caretHome = dispatchKey(paletteSearch, 'Home');
+    assert.equal(caretHome.defaultPrevented, false);
+    assert.equal(activeIndex(), filteredCount - 1);
+
+    const ctrlHome = dispatchKey(paletteSearch, 'Home', { ctrlKey: true });
+    assert.equal(ctrlHome.defaultPrevented, true);
+    assert.equal(ctrlHome.stopped, true);
+    assert.equal(activeIndex(), 0);
+
+    // Document-level keydown when focus is outside input also intercepts PageDown without bubbling
+    const docPd = dispatchKey(doc, 'PageDown');
+    assert.equal(docPd.defaultPrevented, true);
+    assert.equal(docPd.stopped, true);
+    assert.ok(activeIndex() > 0);
+
+    // Empty result list still blocks PageDown/PageUp from leaking to host page
+    paletteSearch.value = 'zzzz-does-not-exist-anywhere';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(paletteList.querySelectorAll('.bt-palette-item').length, 0);
+    const emptyPd = dispatchKey(paletteSearch, 'PageDown');
+    const emptyPu = dispatchKey(paletteSearch, 'PageUp');
+    assert.equal(emptyPd.defaultPrevented, true);
+    assert.equal(emptyPd.stopped, true);
+    assert.equal(emptyPu.defaultPrevented, true);
+    assert.equal(emptyPu.stopped, true);
+
+    ui.destroy();
+});
+
 
 
 

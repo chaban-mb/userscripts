@@ -2229,13 +2229,187 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
         assert.equal(topCenterNoVp.hasMore, true, 'top-center non-viewport-meta dock must show More »');
         assert.ok(topCenterNoVp.barRect && topCenterNoVp.barRect.left >= 0 && topCenterNoVp.barRect.right <= topCenterNoVp.effVw + 1, `top-center bar right (${topCenterNoVp.barRect?.right}) must fit within effVw=${topCenterNoVp.effVw}`);
         assert.ok(topCenterNoVp.barScrollW <= topCenterNoVp.barClientW + 1, 'top-center items bar must not overflow horizontally');
-        assert.ok(
-            ['flex-start', 'start', 'flow-start'].includes(topCenterNoVp.editorBackdropAlign),
-            `Sub-modals must top-align on mobile (got alignItems=${topCenterNoVp.editorBackdropAlign})`
-        );
+        assert.equal(topCenterNoVp.editorBackdropAlign === 'flex-start' || topCenterNoVp.editorBackdropAlign === 'start' || topCenterNoVp.editorBackdropAlign === 'flow-start', true);
         assert.ok(topCenterNoVp.editorRect && topCenterNoVp.editorRect.top >= 8 && topCenterNoVp.editorRect.top <= 40);
         assert.equal(topCenterNoVp.formOverflowY, 'auto', 'Sub-modal .bt-form-body must be scrollable');
         assert.ok(topCenterNoVp.libraryHeight > 80, 'Portrait Manager Library must not be squished');
+
+        // 7. Mobile Touch Command Palette UX (412x924 hasTouch: true): touch taps on chips,
+        // boolean toggles, and ← Back must NOT pop up the virtual keyboard via #palette-search.focus()
+        const mobilePaletteTouch = await evaluate(`(async () => {
+            window.__invokeGmMenu('Open Command Palette');
+            await new Promise((r) => setTimeout(r, 30));
+            const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+            const searchEl = osr.getElementById('palette-search');
+            const chips = osr.getElementById('palette-chips');
+            const list = osr.getElementById('palette-list');
+            searchEl.blur();
+
+            const tapEl = async (el, containerForPointerDown = el) => {
+                containerForPointerDown.dispatchEvent(
+                    new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true, composed: true })
+                );
+                el.click();
+                await new Promise((r) => setTimeout(r, 20));
+            };
+
+            await tapEl(chips.querySelector('[data-chip-scope="settings"]'), chips);
+            const activeAfterChipTap = osr.activeElement ? osr.activeElement.id : null;
+            const chipQueryVal = searchEl.value;
+
+            await tapEl(list.querySelector('[data-command-id="toggle-folder-hover"]'), list);
+            const activeAfterToggleTap = osr.activeElement ? osr.activeElement.id : null;
+            const paletteStillOpen = !osr.getElementById('palette-backdrop').classList.contains('hidden');
+            const hoverBadge = list.querySelector('[data-command-id="toggle-folder-hover"] .bt-badge')?.textContent || null;
+
+            await tapEl(list.querySelector('[data-command-id="sub-dock-orientation"]'), list);
+            const subHasChipsHidden = chips.classList.contains('hidden');
+            const vertHasOptionBadge = Boolean(list.querySelector('[data-command-id="set-orientation:vertical"] .bt-badge'));
+
+            await tapEl(list.querySelector('[data-command-id="sub-back"]'), list);
+            const activeAfterBackTap = osr.activeElement ? osr.activeElement.id : null;
+            const returnedActiveCmd = list.querySelector('.bt-palette-item-active')?.dataset?.commandId || null;
+
+            return {
+                activeAfterChipTap,
+                chipQueryVal,
+                activeAfterToggleTap,
+                paletteStillOpen,
+                hoverBadge,
+                subHasChipsHidden,
+                vertHasOptionBadge,
+                activeAfterBackTap,
+                returnedActiveCmd,
+            };
+        })()`);
+
+        assert.notEqual(mobilePaletteTouch.activeAfterChipTap, 'palette-search', 'Mobile chip tap must not focus #palette-search');
+        assert.equal(mobilePaletteTouch.chipQueryVal, 'settings:');
+        assert.notEqual(mobilePaletteTouch.activeAfterToggleTap, 'palette-search', 'Mobile setting toggle tap must not focus #palette-search');
+        assert.equal(mobilePaletteTouch.paletteStillOpen, true);
+        assert.equal(mobilePaletteTouch.hoverBadge, 'On');
+        assert.equal(mobilePaletteTouch.subHasChipsHidden, true);
+        assert.equal(mobilePaletteTouch.vertHasOptionBadge, false, 'Inactive option inside sub-view must not render "Option" badge');
+        assert.notEqual(mobilePaletteTouch.activeAfterBackTap, 'palette-search', 'Mobile ← Back tap must not focus #palette-search');
+        assert.equal(mobilePaletteTouch.returnedActiveCmd, 'sub-dock-orientation');
+
+        // 8. Desktop Chrome E2E: scrollable host page must NOT scroll on PageDown/PageUp/Home/End,
+        // and scroll + sub-menu + live preview + ← Back restores scrollTop and entry point cleanly
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+            width: 1280,
+            height: 800,
+            deviceScaleFactor: 1,
+            mobile: false,
+        });
+        await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+        await navigateAndInject(`http://musicbrainz.org:${port}/mb-release`);
+
+        await evaluate(`(() => {
+            const spacer = document.createElement('div');
+            spacer.style.height = '3000px';
+            document.body.appendChild(spacer);
+            window.scrollTo(0, 0);
+            window.__invokeGmMenu('Open Command Palette');
+        })()`);
+        await evaluate('new Promise((r) => setTimeout(r, 40))');
+
+        const sendCdpKey = async (key, windowsVirtualKeyCode) => {
+            await cdp.send('Input.dispatchKeyEvent', {
+                type: 'rawKeyDown',
+                key,
+                code: key,
+                windowsVirtualKeyCode,
+            });
+            await cdp.send('Input.dispatchKeyEvent', {
+                type: 'keyUp',
+                key,
+                code: key,
+                windowsVirtualKeyCode,
+            });
+            await evaluate('new Promise((r) => setTimeout(r, 25))');
+        };
+
+        const getPaletteNavSnapshot = () =>
+            evaluate(`(() => {
+                const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+                const items = [...osr.querySelectorAll('#palette-list .bt-palette-item')];
+                const activeIdx = items.findIndex((el) => el.classList.contains('bt-palette-item-active'));
+                return {
+                    scrollY: window.scrollY,
+                    count: items.length,
+                    activeIdx,
+                    activeElId: osr.activeElement ? osr.activeElement.id : null,
+                };
+            })()`);
+
+        const snapStart = await getPaletteNavSnapshot();
+        assert.equal(snapStart.scrollY, 0);
+        assert.equal(snapStart.activeIdx, 0);
+
+        await sendCdpKey('PageDown', 34);
+        const snapAfterPgDn = await getPaletteNavSnapshot();
+        assert.equal(snapAfterPgDn.scrollY, 0, 'PageDown inside Command Palette must NOT scroll the host page');
+        assert.ok(snapAfterPgDn.activeIdx > 0, 'PageDown must advance active palette item');
+
+        await sendCdpKey('End', 35);
+        const snapAfterEnd = await getPaletteNavSnapshot();
+        assert.equal(snapAfterEnd.scrollY, 0, 'End inside empty Command Palette search must NOT scroll the host page');
+        assert.equal(snapAfterEnd.activeIdx, snapAfterEnd.count - 1);
+
+        await sendCdpKey('PageUp', 33);
+        const snapAfterPgUp = await getPaletteNavSnapshot();
+        assert.equal(snapAfterPgUp.scrollY, 0, 'PageUp inside Command Palette must NOT scroll the host page');
+        assert.ok(snapAfterPgUp.activeIdx < snapAfterEnd.count - 1);
+
+        await sendCdpKey('Home', 36);
+        const snapAfterHome = await getPaletteNavSnapshot();
+        assert.equal(snapAfterHome.scrollY, 0, 'Home inside empty Command Palette search must NOT scroll the host page');
+        assert.equal(snapAfterHome.activeIdx, 0);
+
+        // Scroll list manually on desktop, open sub-view via mouse, live-preview Vertical, and ← Back
+        const desktopSubRestore = await evaluate(`(async () => {
+            const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+            const list = osr.getElementById('palette-list');
+            const chips = osr.getElementById('palette-chips');
+            chips.querySelector('[data-chip-scope="settings"]').click();
+            await new Promise((r) => setTimeout(r, 20));
+            const orientBtn = list.querySelector('[data-command-id="sub-dock-orientation"]');
+            orientBtn.scrollIntoView({ block: 'center' });
+            const beforeEnterScroll = list.scrollTop;
+            list.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', bubbles: true, composed: true }));
+            orientBtn.click();
+            await new Promise((r) => setTimeout(r, 20));
+
+            const vertBtn = list.querySelector('[data-command-id="set-orientation:vertical"]');
+            list.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', bubbles: true, composed: true }));
+            vertBtn.click();
+            await new Promise((r) => setTimeout(r, 20));
+
+            const activeFocusedInput = osr.activeElement?.id || null;
+            const vertBadgeAfterClick = list.querySelector('[data-command-id="set-orientation:vertical"] .bt-badge')?.textContent || null;
+
+            list.querySelector('[data-command-id="sub-back"]').click();
+            await new Promise((r) => setTimeout(r, 20));
+
+            return {
+                beforeEnterScroll,
+                restoredScrollTop: list.scrollTop,
+                restoredActiveCmd: list.querySelector('.bt-palette-item-active')?.dataset?.commandId || null,
+                restoredChipScope: chips.querySelector('.bt-palette-chip-active')?.dataset?.chipScope || null,
+                activeFocusedInput,
+                vertBadgeAfterClick,
+            };
+        })()`);
+
+        assert.equal(desktopSubRestore.vertBadgeAfterClick, 'Active');
+        assert.equal(desktopSubRestore.activeFocusedInput, 'palette-search');
+        assert.equal(desktopSubRestore.restoredActiveCmd, 'sub-dock-orientation');
+        assert.equal(desktopSubRestore.restoredChipScope, 'settings');
+        assert.ok(desktopSubRestore.beforeEnterScroll > 0, `Expected non-zero scrollTop before entering sub-menu, got ${desktopSubRestore.beforeEnterScroll}`);
+        assert.ok(
+            Math.abs(desktopSubRestore.restoredScrollTop - desktopSubRestore.beforeEnterScroll) <= 2,
+            `Expected scrollTop ~${desktopSubRestore.beforeEnterScroll}, got ${desktopSubRestore.restoredScrollTop}`
+        );
     } finally {
         await cdp.close();
         await new Promise((resolve) => server.close(resolve));
