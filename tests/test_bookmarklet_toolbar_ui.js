@@ -1409,18 +1409,18 @@ test('Clicking .bt-dock-handle toggles dockSiteExpanded[origin] and Manager cont
     toolbarRoot.querySelector('.bt-dock-handle').click();
     assert.ok(toolbarRoot.querySelector('[data-script-id="pack:chaban-bookmarklets/approve_all"]'));
 
-    // 3. Switch to 'hover' mode via Manager header selector: hover expands, click does not emit dockSiteExpanded
-    const hoverModeBtn = overlayRoot.querySelector('[data-dock-expand-mode="hover"]');
-    assert.ok(hoverModeBtn, 'Expected hover expand mode button in Manager header');
-    hoverModeBtn.click();
-    assert.equal(stateChanges.at(-1).settings.dockExpandMode, 'hover');
+    // 3. Hover-only mode was removed so touch devices never lock out expansion; 'both' expands on hover and toggles on click
+    assert.equal(overlayRoot.querySelector('[data-dock-expand-mode="hover"]'), null);
+    const bothModeBtn = overlayRoot.querySelector('[data-dock-expand-mode="both"]');
+    assert.ok(bothModeBtn, 'Expected both expand mode button in Manager Settings');
+    bothModeBtn.click();
+    assert.equal(stateChanges.at(-1).settings.dockExpandMode, 'both');
+    // Collapse pinned state so hover expansion can be verified cleanly in 'both' mode
+    toolbarRoot.querySelector('.bt-dock-handle').click();
     assert.equal(toolbarRoot.querySelectorAll('[data-script-id]').length, 0);
 
-    const beforeHoverClicks = stateChanges.length;
     dockContainer.dispatchEvent({ type: 'mouseenter', bubbles: false });
     assert.ok(toolbarRoot.querySelector('[data-script-id="pack:chaban-bookmarklets/approve_all"]'));
-    toolbarRoot.querySelector('.bt-dock-handle').click();
-    assert.equal(stateChanges.length, beforeHoverClicks);
     dockContainer.dispatchEvent({ type: 'mouseleave', bubbles: false });
     await new Promise((r) => setTimeout(r, 430));
     assert.equal(toolbarRoot.querySelectorAll('[data-script-id]').length, 0);
@@ -2992,7 +2992,7 @@ test('Dropdown hover bridge CSS covers 6px gap and hover-mode mouseleave stays o
             url: 'https://musicbrainz.org/release/123',
             settings: {
                 hotkey: 'Alt+B',
-                dockExpandMode: 'hover',
+                dockExpandMode: 'both',
             },
         }),
         callbacks: {},
@@ -3341,7 +3341,7 @@ test('folderHoverOpen opens folders & More » after hover intent and hover grace
                 hotkey: 'Alt+B',
                 dockDefaultPosition: 'top-left',
                 dockOrientation: 'horizontal',
-                dockExpandMode: 'hover',
+                dockExpandMode: 'both',
                 folderHoverOpen: true,
             },
         }),
@@ -4060,6 +4060,45 @@ test('Command Palette handles PageDown, PageUp, Home, End, and Ctrl+Home/End wit
     assert.equal(emptyPd.stopped, true);
     assert.equal(emptyPu.defaultPrevented, true);
     assert.equal(emptyPu.stopped, true);
+
+    ui.destroy();
+});
+
+test('Command Palette Option B layout CSS, taller height, scope note, and removal of hover-only dock expand mode', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const Core = require('../lib/BookmarkletToolbarCore.js');
+    const uiSource = fs.readFileSync(path.join(__dirname, '..', 'lib', 'BookmarkletToolbarUI.js'), 'utf8');
+    assert.match(uiSource, /\.bt-palette-list\s*\{[^}]*max-height:\s*min\(420px,\s*60vh\);/s);
+    assert.match(uiSource, /\.bt-palette-item\s+\.bt-row-nowrap\s*\{[^}]*justify-content:\s*space-between;/s);
+    assert.match(uiSource, /\.bt-palette-item-title\s*\{[^}]*text-overflow:\s*ellipsis;/s);
+    assert.match(uiSource, /\.bt-palette-item\s+\.bt-badge\s*\{[^}]*max-width:\s*195px;/s);
+
+    assert.equal(Core.normalizeSettings({ dockExpandMode: 'hover' }).dockExpandMode, 'both');
+
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({ url: 'https://musicbrainz.org/release/123' }),
+        callbacks: {},
+    });
+
+    ui.openPalette();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const paletteList = overlayRoot.getElementById('palette-list');
+    const firstRow = paletteList.querySelector('.bt-palette-item');
+    assert.ok(firstRow.querySelector('.bt-row-nowrap'));
+    assert.ok(firstRow.querySelector('.bt-palette-item-title'));
+
+    paletteList.querySelector('[data-command-id="sub-dock-expand"]').click();
+    assert.equal(Boolean(paletteList.querySelector('[data-command-id="set-expand:both"]')), true);
+    assert.equal(Boolean(paletteList.querySelector('[data-command-id="set-expand:click"]')), true);
+    assert.equal(Boolean(paletteList.querySelector('[data-command-id="set-expand:hover"]')), false);
+
+    ui.openSettings();
+    assert.equal(Boolean(overlayRoot.querySelector('[data-dock-expand-mode="hover"]')), false);
+    assert.match(overlayRoot.getElementById('settings-backdrop').textContent, /remembered per site/i);
 
     ui.destroy();
 });

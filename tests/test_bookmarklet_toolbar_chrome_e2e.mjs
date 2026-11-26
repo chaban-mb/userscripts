@@ -861,15 +861,19 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
         assert.equal(afterPinMetrics.hoverExpandedState.ariaExpanded, 'true');
         assert.equal(afterPinMetrics.hoverExpandedState.actionBtns.length, 2);
 
-        // Verify real pointer hover bridge across the 6px gap at bottom-center in hover mode
+        // Verify real pointer hover bridge across the 6px gap at bottom-center in 'both' mode
         const hoverBridgeStart = await evaluate(`(async () => {
             const sr = document.getElementById('userjs-bt-overlay-host').shadowRoot;
             sr.getElementById('btn-manager-settings').click();
-            sr.querySelector('[data-dock-expand-mode="hover"]').click();
+            sr.querySelector('[data-dock-expand-mode="both"]').click();
             sr.getElementById('settings-close').click();
             sr.getElementById('manager-close').click();
             await new Promise((r) => setTimeout(r, 30));
             const th = document.getElementById('userjs-bt-toolbar-host');
+            if (th.shadowRoot.querySelector('.bt-dock-handle')?.getAttribute('aria-expanded') === 'true') {
+                th.shadowRoot.querySelector('.bt-dock-handle').click();
+                await new Promise((r) => setTimeout(r, 30));
+            }
             const handleRect = th.shadowRoot.querySelector('.bt-dock-handle').getBoundingClientRect().toJSON();
             const pillRect = th.shadowRoot.querySelector('.bt-dock-anchor-pill').getBoundingClientRect().toJSON();
             return {
@@ -1105,15 +1109,19 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
         assert.notEqual(scenario4.chipOverSelfHint, 'Folders cannot be nested inside folders');
         assert.equal(scenario4.chipHasAnyHighlight, false);
 
-        // Scenario 4b: Folder dropdown 6px hover bridge in 'hover' mode stays open across gap
+        // Scenario 4b: Folder dropdown 6px hover bridge in 'both' mode stays open across gap
         const folderBridgeCoords = await evaluate(`(async () => {
             const sr = document.getElementById('userjs-bt-overlay-host').shadowRoot;
             sr.getElementById('btn-manager-settings').click();
-            sr.querySelector('[data-dock-expand-mode="hover"]').click();
+            sr.querySelector('[data-dock-expand-mode="both"]').click();
             sr.getElementById('settings-close').click();
             sr.getElementById('manager-close').click();
             await new Promise((r) => setTimeout(r, 30));
             const th = document.getElementById('userjs-bt-toolbar-host');
+            if (th.shadowRoot.querySelector('.bt-dock-handle')?.getAttribute('aria-expanded') === 'true') {
+                th.shadowRoot.querySelector('.bt-dock-handle').click();
+                await new Promise((r) => setTimeout(r, 30));
+            }
             const handleRect = th.shadowRoot.querySelector('.bt-dock-handle').getBoundingClientRect().toJSON();
             return {
                 hx: handleRect.left + handleRect.width / 2,
