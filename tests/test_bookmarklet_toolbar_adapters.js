@@ -916,4 +916,70 @@ test('executeScriptInPage detects Tier 3 GM.addElement CSP block, cascades to Ti
         assert.equal(fnExecuted, true);
         assert.equal(errors.length, 0);
     }
+
+    // 6. Tier 3 GM.addElement receives plain string even with Trusted Types createScript wrapper,
+    //    cascades Violentmonkey bridge errors to Tier 4, and Tier 4 runtime errors note isolated content context
+    {
+        const doc = createScriptCapableDoc(createMockMBDocument({ includeHeader: false }));
+        const win = createMockWindow();
+        win.trustedTypes = {
+            createPolicy() {
+                return {
+                    createScript: (s) => ({ __trustedScriptWrapper: s }),
+                    createScriptURL: (u) => u,
+                };
+            },
+        };
+        const gmPayloads = [];
+        let tier4Executed = false;
+        const errors = [];
+        win.Function = function MockFunction() {
+            return () => {
+                tier4Executed = true;
+            };
+        };
+
+        doc.head._onAppendChild = () => {
+            doc.dispatchEvent({
+                type: 'securitypolicyviolation',
+                blockedURI: 'inline',
+                violatedDirective: 'script-src',
+                effectiveDirective: 'script-src',
+            });
+        };
+
+        Adapters.executeScriptInPage('javascript:void 0', {
+            doc,
+            win,
+            gmAddElement: (_parent, _tag, attrs) => {
+                gmPayloads.push(attrs.textContent);
+                win.dispatchEvent({
+                    type: 'error',
+                    message: 'Uncaught Error: [Violentmonkey] Non-cloneable property e.g. a DOM node or function.',
+                });
+            },
+            onError: (msg) => errors.push(msg),
+        });
+
+        await new Promise((r) => setTimeout(r, 60));
+        assert.equal(gmPayloads.length, 1);
+        assert.equal(typeof gmPayloads[0], 'string', 'GM.addElement must receive a plain structured-cloneable string');
+        assert.equal(tier4Executed, true, 'Manager bridge error during Tier 3 must cascade to Tier 4');
+        assert.equal(errors.length, 0);
+
+        // Tier 4 non-CSP runtime error with injectInto: 'content' appends isolated content context note
+        const errors3 = [];
+        win.Function = function MockFunction() {
+            throw new ReferenceError('MB is not defined');
+        };
+        Adapters.executeScriptInPage('javascript:void 0', {
+            doc,
+            win,
+            injectInto: 'content',
+            onError: (msg) => errors3.push(msg),
+        });
+        await new Promise((r) => setTimeout(r, 30));
+        assert.equal(errors3.length, 1);
+        assert.match(errors3[0], /MB is not defined \(ran in isolated content context due to strict CSP\)/);
+    }
 });

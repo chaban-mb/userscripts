@@ -286,6 +286,12 @@
                                 doc,
                                 win,
                                 gmAddElement,
+                                injectInto:
+                                    typeof GM !== 'undefined' &&
+                                    GM.info &&
+                                    GM.info.injectInto
+                                        ? GM.info.injectInto
+                                        : null,
                                 onError(errMsg) {
                                     log.warn(
                                         `Execution error for "${script.name || scriptId}":`,
