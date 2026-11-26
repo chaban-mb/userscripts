@@ -1,7 +1,7 @@
 # Command Palette UX Refinements — Short Design
 
 Date: 2026-11-26  
-Scope: Small change (~60–80 lines in `lib/BookmarkletToolbarUI.js`, plus unit & E2E tests)  
+Scope: Small change (~120–150 lines in `lib/BookmarkletToolbarUI.js`, plus unit & E2E tests)  
 Branch: `dev`
 
 ## Intent & Why
@@ -21,16 +21,23 @@ These changes make tweaking settings from the Command Palette feel fluid, scanna
 3. **Consistent mouse, keyboard, and touch behavior**
    - Clicking or tapping any row syncs `state.paletteIndex` to that row's index before running `executePaletteEntry` so mouse clicks, touch taps, and `Enter` behave identically and preserve `scrollTop` across in-place re-renders (`list.scrollTop = 0` only on fresh open, search input changes, or entering a sub-menu).
    - Entering a sub-menu keeps focus on the top item (`index 0`, `← Back`), consistent with initial focus behavior elsewhere in the palette.
-   - On desktop (mouse click / keyboard), re-focus `#palette-search` with `{ preventScroll: true }` after in-place updates and sub-menu enter/exit transitions so typing, `↑`/`↓`, `Enter`, and `Esc` continue seamlessly despite DOM re-render.
-   - On touch devices (tracked via `pointerdown` `pointerType === 'touch'` or coarse pointer), suppress automatic `#palette-search.focus()` on row/back taps so the mobile virtual keyboard does not pop up while toggling settings or backing out.
-4. **Cleaner section labels & search placeholder**
+   - **Keyboard navigation & page-scroll prevention (KISS):**
+     - `PageDown` / `PageUp`: jump selection down/up by one visible page (~5–6 rows derived from list height), clamping at the first/last item (no wrap-around) and keeping the active item scrolled into view.
+     - `Home` / `End`: jump selection to the first/last item when the search input is empty—and `Ctrl+Home` / `Ctrl+End` anytime—preserving normal text-cursor `Home`/`End` editing while typing.
+     - Call `e.preventDefault()` and `e.stopPropagation()` on palette navigation keys (`ArrowUp`, `ArrowDown`, `PageUp`, `PageDown`, `Home`/`End` when navigating, `Enter`, `Escape`) while the palette is open so they never scroll or trigger the host page.
+   - On desktop (mouse click / keyboard), re-focus `#palette-search` with `{ preventScroll: true }` after in-place updates and sub-menu enter/exit transitions so typing, `↑`/`↓`, `PageUp`/`PageDown`, `Home`/`End`, `Enter`, and `Esc` continue seamlessly despite DOM re-render.
+   - On touch devices (tracked via `pointerdown` `pointerType === 'touch'` or coarse pointer), suppress automatic `#palette-search.focus()` on row/back/chip taps so the mobile virtual keyboard does not pop up while toggling settings, filtering, or backing out.
+4. **Hybrid search filtering, cleaner section labels & placeholder**
+   - **Colon namespaces + synced filter chips (root view):**
+     - Support colon prefixes in `#palette-search`: `settings:` / `set:`, `commands:` / `cmd:` / `action:`, `scripts:` / `script:`, `recent:`, and `local:`. Supports both bare scope (`settings:` shows all settings + options) and scoped terms (`settings:dock` filters within settings).
+     - Add compact filter chips under the search bar (`All | Scripts | Commands | Settings`) that stay synchronized with colon namespaces (tapping a chip sets or swaps the active namespace prefix cleanly; typing a namespace highlights the matching chip).
    - Root sections:
      - `Recently Run` (matching scripts recently executed)
      - `Scripts` (renamed from `Matching Library`)
      - `Commands` (`Open Manager`, `Open Settings`, `New Local Script`, `Export Configuration`, `Import Configuration`)
      - `Settings` (`Change Command Palette Shortcut`, `Hide/Show Dock on Current Site`, `Default Dock Visibility`, `Open Folders & More on Hover`, `Keep Folder & More Open After Run`, `Dock Orientation`, `Dock Expand Mode`, `Dock Position`)
-   - When the root search query is non-empty, matching direct-search options (`Dock Orientation: Vertical`, `Dock Position: Bottom Right`, etc.) appear inside `Settings` instead of spawning a separate `Settings Options` header.
-   - Update search input placeholder in root view to `"Search scripts, commands, or settings…"` and preserve keyword matching for `command`, `action`, and `setting`/`settings`.
+   - When a search query or `settings:` scope is active, matching direct-search options (`Dock Orientation: Vertical`, `Dock Position: Bottom Right`, etc.) appear inside `Settings` instead of spawning a separate `Settings Options` header.
+   - Update search input placeholder in root view to `"Search scripts, commands, or settings…"` (and preserve unprefixed keyword matching for `command`, `action`, and `setting`/`settings`).
 5. **Signal-only badges, icons & sub-menu hint** *(explicitly marked agent calls)*
    - Support `badge: null` in `renderPaletteView()` so rows can omit the badge element completely rather than defaulting to `'Command'`.
    - Sub-menus: `← Back` and inactive options omit badges; only the currently active choice shows `Active`. Individual option rows omit the `⚙` prefix *(agent call)*.
