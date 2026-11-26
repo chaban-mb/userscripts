@@ -276,6 +276,38 @@ function createTestServer() {
             return;
         }
 
+        if (url.pathname === '/csp-github') {
+            res.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Content-Security-Policy':
+                    "default-src 'none'; base-uri 'self'; script-src github.githubassets.com 'sha256-6nkh0w49y4npXaU0CPIq0z+XDtPnpaDFECgj6Y9vmx4='; style-src 'unsafe-inline' github.githubassets.com",
+            });
+            res.end(`<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>GitHub Hash CSP Page</title></head>
+<body>
+    <main id="page"><h1>GitHub Strict Hash CSP Frame</h1></main>
+</body>
+</html>`);
+            return;
+        }
+
+        if (url.pathname === '/csp-github-eval') {
+            res.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Content-Security-Policy':
+                    "default-src 'none'; base-uri 'self'; script-src 'unsafe-eval' github.githubassets.com 'sha256-6nkh0w49y4npXaU0CPIq0z+XDtPnpaDFECgj6Y9vmx4='; style-src 'unsafe-inline' github.githubassets.com",
+            });
+            res.end(`<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>GitHub Userscript-World CSP Page</title></head>
+<body>
+    <main id="page"><h1>GitHub Userscript-World CSP Frame</h1></main>
+</body>
+</html>`);
+            return;
+        }
+
         if (url.pathname === '/iframe-host') {
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             res.end(`<!DOCTYPE html>
@@ -1514,6 +1546,98 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
             strictScriptCspCheck.toastText,
             /Bookmarklet error: Blocked by page Content Security Policy/i
         );
+
+        // GitHub Hash CSP (`/csp-github`):
+        //   1. Main world without GM.addElement -> surfaces CSP toast
+        //   2. Main world with nonce-only VM GM.addElement simulation -> still detects block & surfaces CSP toast (NOT swallowed)
+        //   3. Isolated USER_SCRIPT world (window.Function permitted) -> Tier 4 executes DOM script cleanly
+        await navigateAndInject(`http://musicbrainz.org:${port}/csp-github`);
+        const ghMainNoGm = await evaluate(`(async () => {
+            const th = document.getElementById('userjs-bt-toolbar-host');
+            const probeBtn = th?.shadowRoot?.querySelector('[data-script-id="local:mb_release_editor_probe"]');
+            probeBtn?.click();
+            await new Promise((r) => setTimeout(r, 150));
+            const toast = document.getElementById('userjs-bt-overlay-host')?.shadowRoot?.getElementById('toast');
+            return {
+                probeResult: window.__mbProbeResult || null,
+                toastVisible: Boolean(toast && !toast.classList.contains('hidden')),
+                toastText: toast?.textContent?.trim() || '',
+            };
+        })()`);
+        assert.equal(ghMainNoGm.probeResult, null);
+        assert.equal(ghMainNoGm.toastVisible, true);
+        assert.match(ghMainNoGm.toastText, /Bookmarklet error: Blocked by page Content Security Policy/i);
+
+        // Reload cleanly & inject with a nonce-only GM.addElement simulation in MAIN world -> must still report CSP error!
+        const coreSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib', 'BookmarkletToolbarCore.js'), 'utf8');
+        const adaptersSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib', 'BookmarkletToolbarAdapters.js'), 'utf8');
+        const ghMainSimGm = await evaluate(`(async () => {
+            ${coreSrc}
+            ${adaptersSrc}
+            const errors = [];
+            let gmCalls = 0;
+            BookmarkletToolbarAdapters.executeScriptInPage('window.__ghSimGm = 1;', {
+                doc: document,
+                win: window,
+                gmAddElement: (parent, tag, attrs) => {
+                    gmCalls += 1;
+                    const el = document.createElement(tag);
+                    if (attrs && attrs.textContent) el.textContent = attrs.textContent;
+                    (parent || document.head).appendChild(el);
+                    return el;
+                },
+                onError: (e) => errors.push(e),
+            });
+            await new Promise((r) => setTimeout(r, 160));
+            return { gmCalls, errors, ran: window.__ghSimGm || null };
+        })()`);
+        assert.equal(ghMainSimGm.gmCalls, 1);
+        assert.equal(ghMainSimGm.ran, null);
+        assert.equal(ghMainSimGm.errors.length, 1, 'Failed Tier 3 GM.addElement under GitHub CSP must surface error instead of failing silently');
+        assert.match(ghMainSimGm.errors[0], /Blocked by page Content Security Policy/i);
+
+        // Userscript world with 'unsafe-eval' (mirroring VM 2.50 USER_SCRIPT configureWorld where inline/blob/GM.addElement are blocked)
+        await navigateAndInject(`http://musicbrainz.org:${port}/csp-github-eval`);
+        const ghEvalTreeRes = await cdp.send('Page.getFrameTree');
+        const ghEvalFrameId = ghEvalTreeRes?.frameTree?.frame?.id;
+        assert.ok(ghEvalFrameId, 'Expected top frameId on /csp-github-eval');
+        const ghUserScriptWorld = await cdp.send('Page.createIsolatedWorld', {
+            frameId: ghEvalFrameId,
+            worldName: 'bt-userscript-world-csp-test',
+        });
+        const ghIsoRes = await cdp.send('Runtime.evaluate', {
+            executionContextId: ghUserScriptWorld.executionContextId,
+            awaitPromise: true,
+            returnByValue: true,
+            expression: `(async () => {
+                ${coreSrc}
+                ${adaptersSrc}
+                const errors = [];
+                let gmCalls = 0;
+                BookmarkletToolbarAdapters.executeScriptInPage("document.documentElement.setAttribute('data-gh-tier4-ok', 'yes');", {
+                    doc: document,
+                    win: window,
+                    gmAddElement: (parent, tag, attrs) => {
+                        gmCalls += 1;
+                        const el = document.createElement(tag);
+                        if (attrs && attrs.textContent) el.textContent = attrs.textContent;
+                        (parent || document.head).appendChild(el);
+                        return el;
+                    },
+                    onError: (e) => errors.push(e),
+                });
+                await new Promise((r) => setTimeout(r, 180));
+                return {
+                    gmCalls,
+                    errors,
+                    domAttr: document.documentElement.getAttribute('data-gh-tier4-ok'),
+                };
+            })()`,
+        });
+        const ghIsoVal = ghIsoRes?.result?.value;
+        assert.equal(ghIsoVal.gmCalls, 1);
+        assert.deepEqual(ghIsoVal.errors, []);
+        assert.equal(ghIsoVal.domAttr, 'yes', 'Tier 4 win.Function fallback must execute DOM bookmarklet cleanly when unsafe-eval is allowed in world');
 
         // Same-origin iframe guard: top frame mounts 1 dock, iframe mounts 0
         await navigateAndInject(`http://musicbrainz.org:${port}/iframe-host`);
