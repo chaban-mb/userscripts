@@ -341,29 +341,33 @@
                     state.url = getCurrentUrl();
                     const origin = Core.getSiteOrigin(state.url);
                     if (!origin) {
+                        getUI().showToast(
+                            'Dock visibility per site requires an HTTP(S) origin.'
+                        );
                         return;
                     }
                     const nextSettings = Core.toggleDockSiteVisibility(
                         state.settings,
                         origin
                     );
+                    const nextHidden = !Core.isDockVisibleOnOrigin(
+                        nextSettings,
+                        origin
+                    );
                     void saveSettings(nextSettings);
-                    if (
-                        Core.shouldMountToolbar(
-                            state.layout,
-                            getScriptsMap(),
-                            state.url,
-                            state.settings
-                        )
-                    ) {
-                        if (!uiInstance) {
-                            getUI();
-                        } else {
-                            uiInstance.update({ url: state.url, settings: state.settings });
-                        }
-                    } else if (uiInstance) {
-                        uiInstance.update({ url: state.url, settings: state.settings });
+                    const ui = getUI();
+                    ui.update({ url: state.url, settings: state.settings });
+                    let siteLabel = origin;
+                    try {
+                        siteLabel = new URL(origin).hostname || origin;
+                    } catch (_) {
+                        // keep origin fallback
                     }
+                    ui.showToast(
+                        nextHidden
+                            ? `Dock hidden on ${siteLabel}`
+                            : `Dock shown on ${siteLabel}`
+                    );
                 });
             } catch (err) {
                 log.warn('Failed to register menu commands:', err);
