@@ -953,6 +953,9 @@ test('Toggle Dock on This Site menu command flips dockSiteVisibility[origin] sym
     assert.equal(doc.querySelector('#userjs-bt-toolbar-host'), null);
     const savedAfterHide = store.get('UserJS.BookmarkletToolbar.Settings');
     assert.equal(savedAfterHide.dockSiteVisibility['https://musicbrainz.org'], 'hidden');
+    const toastAfterHide = doc.querySelector('#userjs-bt-overlay-host').shadowRoot.getElementById('toast');
+    assert.equal(toastAfterHide.classList.contains('hidden'), false);
+    assert.match(toastAfterHide.textContent, /Dock hidden on musicbrainz\.org/i);
 
     // Second toggle clears override back to global default (true) and remounts dock
     toggleCmd.onClick();
@@ -963,6 +966,9 @@ test('Toggle Dock on This Site menu command flips dockSiteVisibility[origin] sym
     assert.equal(remountedHost.parentNode, doc.body);
     const savedAfterShow = store.get('UserJS.BookmarkletToolbar.Settings');
     assert.equal('https://musicbrainz.org' in savedAfterShow.dockSiteVisibility, false);
+    const toastAfterShow = doc.querySelector('#userjs-bt-overlay-host').shadowRoot.getElementById('toast');
+    assert.equal(toastAfterShow.classList.contains('hidden'), false);
+    assert.match(toastAfterShow.textContent, /Dock shown on musicbrainz\.org/i);
 
     // Works symmetrically when global default is Hidden (dockDefaultVisible: false)
     const { doc: doc2, win: win2, MockMutationObserver: Obs2 } = createDomEnvironment(
@@ -1001,6 +1007,9 @@ test('Toggle Dock on This Site menu command flips dockSiteVisibility[origin] sym
     await flushAsync();
     assert.ok(doc2.querySelector('#userjs-bt-toolbar-host'), 'Expected dock to mount when toggled visible under hidden default');
     assert.equal(store2.get('UserJS.BookmarkletToolbar.Settings').dockSiteVisibility['https://musicbrainz.org'], 'shown');
+    const toast2 = doc2.querySelector('#userjs-bt-overlay-host').shadowRoot.getElementById('toast');
+    assert.equal(toast2.classList.contains('hidden'), false);
+    assert.match(toast2.textContent, /Dock shown on musicbrainz\.org/i);
 });
 
 test('Entrypoint exits early inside iframes (win.self !== win.top or cross-origin error) and forwards GM.addElement', async () => {
