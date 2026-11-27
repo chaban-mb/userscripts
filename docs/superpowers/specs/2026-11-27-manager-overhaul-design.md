@@ -35,33 +35,42 @@ Additionally:
 ## 3. UI & Layout Design
 
 ### 3.1 Library Header & Filter Chips
-- **Top row:** `LIBRARY` label, expanded search input (`placeholder: "Search name, label, id, @match, folder:, pack:, author:…"`), compact **`?`** search-syntax help button, and `Matching current site` checkbox.
+- **Top row:** `LIBRARY` label, expanded search input (`placeholder: "Search name, label, id, @match, folder:, pack:, author:…"`), and compact **`?`** search-syntax help button.
   - The standalone `Pack v2026.11.19 ⓘ` pill is removed from the top bar because pack details now live in each pack's section header.
-- **Filter chips row (`#mgr-chips`):** Compact pill buttons with live counts (computed against the current `Matching current site` toggle):
-  - `All (N)` · `Pinned (N)` · `In Folders (N)` · `Local (N)` · `Unplaced (N)`
-  - Clicking a chip updates `#mgr-search` with the corresponding colon prefix (preserving any search term) and re-renders. Typing a matching colon prefix highlights the corresponding chip.
+- **Filter chips row (`#mgr-chips`):** Compact pill buttons with live counts (computed after the `This site only` toggle and before text/chip filtering so `All (N)` always equals the sum of visible section counts):
+  - Mutually exclusive scope chips: `All (N)` · `Pinned (N)` · `In Folders (N)` · `Local (N)` · `Unplaced (N)`
+  - Subtle vertical divider (`|`) followed by an orthogonal toggle pill **`🌐 This site only`** (becomes **`✓ This site only`** with green tint when active) that combines cleanly with any scope chip or search query (replacing the raw HTML checkbox while preserving `#mgr-only-site` behavior/accessibility).
+  - Clicking a scope chip updates `#mgr-search` with the corresponding colon prefix (preserving any search term) and re-renders. Typing a matching colon prefix highlights the corresponding chip.
+  - Chip clicks and `?` help example clicks use the same touch `pointerdown` focus guard (`pointerType === 'touch'`, `< 700ms`) so mobile taps never pop up the virtual keyboard.
 
-### 3.2 Grouped Section Headers
+### 3.2 Grouped Section Headers (Sticky)
 - **Order:**
   1. `Local Scripts` (omitted when 0 local scripts match) — subtitle `Custom bookmarklets`, live count pill.
   2. Installed packs sorted alphabetically by `pack.name || pack.id` (each omitted when 0 scripts in that pack match) — title `pack.name`, meta `v<version> · by <author>` (omitting missing parts cleanly), live count pill, and clickable **`ⓘ`** pack info button opening the pack details popover (name, id, version, author, description, clickable homepage link).
-- Sections span `grid-column: 1 / -1` inside `#library-grid` (`repeat(2, minmax(0, 1fr))` on desktop, `minmax(0, 1fr)` on mobile `<= 640px`).
+- Scripts within `Local Scripts` and within each Pack section are sorted alphabetically by `name`.
+- Each group renders in its own `<section class="bt-lib-group">` container containing:
+  - A **sticky section header** (`.bt-group-hdr`: `position: sticky; top: 0; z-index: 10; background: var(--bt-bg)`) so scrolling through the Library smoothly hands off section headers at the top edge of the scroll container.
+  - A 2-column desktop card grid (`.bt-group-grid`: `repeat(2, minmax(0, 1fr))`, `align-items: start`), collapsing to 1 column on mobile (`<= 640px`).
 
-### 3.3 Library Cards
-- Single horizontal row per card:
+### 3.3 Library Cards & Orphaned/Removed Pack Scripts
+- Every card occupies a **strictly single-row**, uniform-height grid cell:
   - Left: drag grip (`⋮⋮`), pin toggle (`★`/`☆`), single-line ellipsis title (`flex: 1 1 auto; min-width: 0`).
-  - Right (aligned container): optional `📁 <Folder>` badge (clicking selects that folder in the sticky drawer), `✎` + `🗑` buttons (local scripts only), and `ⓘ` script info button (popover shows full name, description, `id`, `label`, and `@match` patterns).
+  - Right (aligned container): optional `📁 <Folder>` badge (clicking selects that folder in the sticky drawer), `✎` + `🗑` buttons (local scripts) or `🗑` remove button (orphaned/removed pack scripts), and `ⓘ` script info button (popover shows full name, description, `id`, `label`, and `@match` patterns).
   - **Zero per-card source/pack badges** (`Local` / `MusicBrainz Bookmarklets` are already communicated by the section header).
-  - Removed/orphaned pack scripts still surface their existing `⚠ Removed` indicator and `Convert` / `Remove` actions cleanly.
+  - **Orphaned / removed pack scripts (`removed: true`):** Keep their original script name prefixed with the `⚠` icon and subtle amber card tint, plus the established **`🗑`** remove icon button on the card. Inside their `ⓘ` popover and read-only code viewer modal, display a `⚠ Removed from bundled pack` notice and replace `Duplicate as Local` with **`Convert to Local`**.
+  - **Hover truncation tooltip:** Preserves the existing instant hover tooltip showing the full untruncated title whenever `title.scrollWidth > title.clientWidth`, automatically suppressed while any popover or drag is active.
 
-### 3.4 Read-Only Pack Code Viewer & Duplicate as Local (Option A)
-- Inside a pack script's `ⓘ` info popover, add a compact action row with **`</> View code`** and **`Duplicate as Local`** (local scripts already have `✎` on the card, so they do not show these actions).
+### 3.4 Read-Only Pack Code Viewer & Duplicate/Convert as Local (Option A)
+- Inside a pack script's `ⓘ` info popover, add a compact action row with **`</> View code`** and **`Duplicate as Local`** (or **`Convert to Local`** when `removed: true`). Local scripts already have `✎` on the card and do not show these actions.
 - Clicking **`</> View code`** closes the popover and opens the existing Script Editor modal (`#editor-backdrop`) in **read-only mode**:
-  - Header shows script title + `Read-only (Pack)` badge.
+  - Header shows the script title and close button (no redundant `Read-only (Pack)` pill).
   - Name, Description, `@match`, and JavaScript Code inputs are `readOnly = true` (scrollable & text-selectable, non-editable).
-  - Footer replaces `Save` with **`Copy code`** (copies `script.code` to clipboard with toast confirmation) and **`Duplicate as Local`**.
-- Clicking **`Duplicate as Local`** (from either the `ⓘ` popover or the read-only modal) opens the Script Editor modal in normal **editable "New Local Script"** mode pre-filled with a copy of the pack script (`<name> (Copy)`, same description, `@match` patterns, and code) so the user can review/edit and save it under `Local Scripts`.
+  - Footer shows `"Bundled pack script (read-only). Duplicate to customize."` alongside **`Copy code`** (copies `script.code` to clipboard with toast confirmation) and **`Duplicate as Local`** (or **`Convert to Local`** for orphaned scripts).
+- Clicking **`Duplicate as Local`** opens `#editor-backdrop` in normal editable **"New Local Script"** mode pre-filled with `<name> (Copy)`, description, `@match` patterns, and code so the user can review/edit and save under `Local Scripts`. Clicking **`Convert to Local`** on a removed pack script runs the existing `Core.convertRemovedPackScriptToLocal` conversion cleanly.
 - Reopening the Editor modal for a normal Local Script or `+ New Local Script` resets `readOnly = false` and restores the standard `Save` footer cleanly.
+
+### 3.5 Escape Key Hierarchy for Popovers
+- Pressing `Escape` while a script `ⓘ` popover, pack `ⓘ` popover, or `?` search-help popover is open closes **only that popover** (stopping propagation) without dismissing the underlying Manager modal or Command Palette.
 
 ---
 
