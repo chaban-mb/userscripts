@@ -1470,9 +1470,7 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
                 !sr.getElementById('manager-backdrop').classList.contains('hidden')
             );
             const firstCard = sr?.querySelector('#library-grid [data-library-card]');
-            const infoBtn = firstCard
-                ? [...firstCard.querySelectorAll('button')].find((b) => b.textContent === 'ⓘ')
-                : null;
+            const infoBtn = firstCard ? firstCard.querySelector('[data-action="script-info"]') : null;
             infoBtn?.click();
             const popoverText = sr?.querySelector('#library-grid [data-library-card] .bt-popover')?.textContent || '';
 
@@ -1495,7 +1493,7 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
                 });
             const targetCardId = visibleTargetCard?.dataset?.libraryCard || null;
             const targetInfoBtn = visibleTargetCard
-                ? [...visibleTargetCard.querySelectorAll('button')].find((b) => b.textContent === 'ⓘ')
+                ? visibleTargetCard.querySelector('[data-action="script-info"]')
                 : null;
             targetInfoBtn?.click();
 
@@ -1503,7 +1501,7 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
                 ? sr.querySelector('#library-grid [data-library-card="' + targetCardId + '"]')
                 : null;
             const rerenderedInfoBtn = rerenderedCard
-                ? [...rerenderedCard.querySelectorAll('button')].find((b) => b.textContent === 'ⓘ')
+                ? rerenderedCard.querySelector('[data-action="script-info"]')
                 : null;
             const scrolledPop = rerenderedCard?.querySelector('.bt-popover') || null;
             const scrolledPopRect = scrolledPop ? scrolledPop.getBoundingClientRect().toJSON() : null;

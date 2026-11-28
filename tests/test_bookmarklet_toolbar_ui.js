@@ -930,7 +930,7 @@ test('Manager supports Editor modal prefill/validation, In-UI Delete Confirmatio
 
     // 2b. Editing a converted local script via saveEditorForm preserves its default label property
     const convertedForEdit = overlayRoot.querySelector('[data-library-card="local:old_removed"]');
-    const editConvertedBtn = convertedForEdit.querySelectorAll('button').find((b) => b.textContent === '✎');
+    const editConvertedBtn = convertedForEdit.querySelector('[data-action="edit-local"]');
     assert.ok(editConvertedBtn);
     editConvertedBtn.click();
     assert.equal(overlayRoot.getElementById('editor-backdrop').classList.contains('hidden'), false);
@@ -944,7 +944,7 @@ test('Manager supports Editor modal prefill/validation, In-UI Delete Confirmatio
 
     // 3. Delete local script via In-UI Delete Confirmation Modal (never window.confirm), with Cancel button support
     const convertedCard = overlayRoot.querySelector('[data-library-card="local:old_removed"]');
-    const deleteBtn = convertedCard.querySelectorAll('button').find((b) => b.textContent === '🗑');
+    const deleteBtn = convertedCard.querySelector('[data-action="delete-script"]');
     deleteBtn.click();
 
     const confirmBackdrop = overlayRoot.getElementById('confirm-backdrop');
@@ -957,8 +957,7 @@ test('Manager supports Editor modal prefill/validation, In-UI Delete Confirmatio
     // Re-open confirm modal and click Delete
     overlayRoot
         .querySelector('[data-library-card="local:old_removed"]')
-        .querySelectorAll('button')
-        .find((b) => b.textContent === '🗑')
+        .querySelector('[data-action="delete-script"]')
         .click();
     overlayRoot.getElementById('confirm-action').click();
     assert.equal(confirmBackdrop.classList.contains('hidden'), true);
@@ -1102,9 +1101,7 @@ test('UI avoids innerHTML so strict TrustedHTML sites (e.g. YouTube) work cleanl
         assert.equal(card.querySelector('.bt-subtitle'), null);
     }
 
-    const infoBtn = cardsBeforePopover[0]
-        .querySelectorAll('button')
-        .find((b) => b.textContent === 'ⓘ');
+    const infoBtn = cardsBeforePopover[0].querySelector('[data-action="script-info"]');
     assert.ok(infoBtn);
     infoBtn.click();
     const popover = overlayRoot.querySelectorAll('.bt-library-card')[0].querySelector('.bt-popover');
@@ -1293,8 +1290,7 @@ test('Library cards keep single-line ellipsis and show instant tooltip only when
     // Opening info popover suppresses tooltip on that card
     const infoBtn = overlayRoot
         .querySelectorAll('.bt-library-card')[0]
-        .querySelectorAll('button')
-        .find((b) => b.textContent === 'ⓘ');
+        .querySelector('[data-action="script-info"]');
     assert.ok(infoBtn);
     infoBtn.click();
     const rerenderedFirst = overlayRoot.querySelectorAll('.bt-library-card')[0];
@@ -2073,7 +2069,7 @@ test('Manager modal is top-anchored with fixed height and info popovers use posi
 
     // Click ⓘ on a card near the bottom-right of an 800x600 viewport
     const firstCard = overlayRoot.querySelectorAll('.bt-library-card')[0];
-    const infoBtn = firstCard.querySelectorAll('button').find((b) => b.textContent === 'ⓘ');
+    const infoBtn = firstCard.querySelector('[data-action="script-info"]');
     assert.ok(infoBtn);
     infoBtn.getBoundingClientRect = () => ({
         top: 540,
@@ -2960,8 +2956,7 @@ test('positionPopoverInViewport resets maxHeight and runs after all library card
     let scrollTopAtMeasure = null;
     const firstInfoBtn = libraryGrid
         .querySelectorAll('.bt-library-card')[0]
-        .querySelectorAll('button')
-        .find((b) => b.textContent === 'ⓘ');
+        .querySelector('[data-action="script-info"]');
     assert.ok(firstInfoBtn);
     firstInfoBtn.getBoundingClientRect = () => {
         gridLenAtMeasure = libraryGrid.querySelectorAll('.bt-library-card').length;
@@ -4189,7 +4184,7 @@ test('Manager renders sticky grouped sections with pack headers, orthogonal Matc
     const removedCard = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/old_removed"]');
     assert.equal(removedCard.classList.contains('bt-library-card-removed'), true);
     assert.equal(removedCard.querySelectorAll('button').some((b) => b.textContent === 'Convert'), false);
-    assert.equal(removedCard.querySelectorAll('button').some((b) => b.textContent === '🗑'), true);
+    assert.equal(Boolean(removedCard.querySelector('[data-action="delete-script"]')), true);
 
     // 3. Orthogonal Matches this page toggle pill updates chip counts live
     assert.equal(mgrOnlySite.getAttribute('aria-pressed'), 'false');
