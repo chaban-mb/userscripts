@@ -3624,6 +3624,10 @@ test('Command Palette supports command/action queries (#3), omits @match desc fa
     assert.equal(noDescRow.querySelectorAll('.bt-subtitle').length, 0, 'Empty description must omit descLine instead of showing @match patterns');
     const rowBadge = noDescRow.querySelector('.bt-badge');
     assert.equal(rowBadge.textContent, 'Chaban Bookmarklets Long Name');
+    assert.equal(rowBadge.title, '', 'Non-truncated pack badge should not set title tooltip');
+    rowBadge.clientWidth = 140;
+    rowBadge.scrollWidth = 220;
+    noDescRow.dispatchEvent({ type: 'mouseenter', bubbles: false });
     assert.equal(rowBadge.title, 'Chaban Bookmarklets Long Name');
 
     const withDescRow = paletteList.querySelector('[data-script-id="pack:chaban-bookmarklets/withdesc"]');
@@ -4703,6 +4707,82 @@ test('Pack info button sits beside pack metadata (1A) and Toolbar Matches this p
         overlayRoot.querySelector('style')?.textContent ||
         '';
     assert.match(overlayCss, /\.bt-pill-selected\s+\.bt-icon-folder/);
+
+    ui.destroy();
+});
+
+test('Command Palette tooltips only appear for truncated titles, descriptions, and badges', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/abc');
+    const sample = createSampleState({ url: 'https://musicbrainz.org/release/abc' });
+    sample.packs['chaban-bookmarklets'].scripts['pack:chaban-bookmarklets/long_item'] = {
+        id: 'pack:chaban-bookmarklets/long_item',
+        source: 'pack:chaban-bookmarklets',
+        packId: 'chaban-bookmarklets',
+        name: 'Open current page in MET - MusicBrainz Metadata Seeder Extended Edition',
+        description:
+            'Detects the release URL on the current page and opens it in MET with full artist, label, and recording metadata prefilled.',
+        match: ['*://*.musicbrainz.org/*'],
+        code: 'void 0;',
+    };
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: sample,
+    });
+
+    ui.openPalette();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const paletteList = overlayRoot.getElementById('palette-list');
+    const row = paletteList.querySelector('[data-script-id="pack:chaban-bookmarklets/long_item"]');
+    assert.ok(row, 'Expected long_item row in palette');
+
+    const titleEl = row.querySelector('.bt-palette-item-title');
+    const descEl = row.querySelector('.bt-subtitle');
+    const badgeEl = row.querySelector('.bt-badge');
+    assert.ok(titleEl && descEl && badgeEl);
+
+    // Initially (before truncation check), non-truncated badge must NOT unconditionally set a tooltip
+    assert.equal(badgeEl.title, '', 'Non-truncated pack badge must not have an unconditional title tooltip');
+    assert.equal(titleEl.title, '');
+    assert.equal(descEl.title, '');
+
+    // Case 1: Title and description are truncated, pack badge is NOT truncated
+    titleEl.clientWidth = 220;
+    titleEl.scrollWidth = 380;
+    descEl.clientWidth = 360;
+    descEl.scrollWidth = 540;
+    badgeEl.clientWidth = 140;
+    badgeEl.scrollWidth = 140;
+
+    row.dispatchEvent({ type: 'mouseenter', bubbles: false });
+    assert.equal(
+        titleEl.title,
+        'Open current page in MET - MusicBrainz Metadata Seeder Extended Edition',
+        'Truncated palette title must expose full title tooltip on hover',
+    );
+    assert.equal(
+        descEl.title,
+        'Detects the release URL on the current page and opens it in MET with full artist, label, and recording metadata prefilled.',
+        'Truncated palette description must expose full description tooltip on hover',
+    );
+    assert.equal(badgeEl.title, '', 'Non-truncated pack badge must remain without tooltip on hover');
+
+    // Case 2: Pack badge becomes truncated while title and description fit without truncation
+    titleEl.clientWidth = 400;
+    titleEl.scrollWidth = 380;
+    descEl.clientWidth = 600;
+    descEl.scrollWidth = 540;
+    badgeEl.clientWidth = 120;
+    badgeEl.scrollWidth = 190;
+
+    row.dispatchEvent({ type: 'mouseenter', bubbles: false });
+    assert.equal(titleEl.title, '', 'Non-truncated title must clear its tooltip');
+    assert.equal(descEl.title, '', 'Non-truncated description must clear its tooltip');
+    assert.equal(
+        badgeEl.title,
+        sample.packs['chaban-bookmarklets'].name,
+        'Truncated pack badge must expose full pack name tooltip on hover',
+    );
 
     ui.destroy();
 });
