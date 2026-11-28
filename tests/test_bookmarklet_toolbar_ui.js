@@ -2091,7 +2091,14 @@ test('Manager modal is top-anchored with fixed height and info popovers use posi
     const topPx = Number.parseFloat(pop.style.top);
     const leftPx = Number.parseFloat(pop.style.left);
     assert.ok(Number.isFinite(topPx) && topPx <= 316, `Expected pop.style.top <= 316px (flipped above 540px), got ${pop.style.top}`);
-    assert.equal(leftPx, 504, `Expected pop.style.left clamped to 504px (800 - 288 - 8), got ${pop.style.left}`);
+    assert.equal(leftPx, 332, `Expected pop.style.left right-aligned inward to 332px (620 - 288), got ${pop.style.left}`);
+    assert.equal(firstCard.draggable, false, 'Library card must not be draggable outside its .bt-grip handle');
+    assert.equal(infoBtn.classList.contains('bt-mini-btn'), true, 'Info button should use consistent .bt-mini-btn styling');
+    const firstGrip = firstCard.querySelector('.bt-grip');
+    firstGrip.dispatchEvent({ type: 'mousedown' });
+    assert.equal(firstCard.draggable, true, 'Pressing .bt-grip handle must enable card dragging');
+    firstGrip.dispatchEvent({ type: 'mouseup' });
+    assert.equal(firstCard.draggable, false, 'Releasing .bt-grip handle must disable card dragging');
 
     // Scrolling .bt-manager-body closes state.openInfoId and removes the open .bt-popover
     const managerBody = overlayRoot.querySelector('.bt-manager-body');
