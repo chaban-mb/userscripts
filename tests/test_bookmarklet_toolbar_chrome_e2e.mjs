@@ -936,6 +936,15 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
             sr.getElementById('editor-close').click();
             await new Promise((r) => setTimeout(r, 15));
 
+            // Verify non-additive backdrop dimming when Settings opens over Manager
+            const mgrBgBeforeSettings = getComputedStyle(sr.getElementById('manager-backdrop')).backgroundColor;
+            sr.getElementById('btn-manager-settings').click();
+            await new Promise((r) => setTimeout(r, 15));
+            const mgrBgWithSettings = getComputedStyle(sr.getElementById('manager-backdrop')).backgroundColor;
+            const settingsBgWithSettings = getComputedStyle(sr.getElementById('settings-backdrop')).backgroundColor;
+            sr.getElementById('settings-close').click();
+            await new Promise((r) => setTimeout(r, 15));
+
             return {
                 stickyPos,
                 hdrTopAfterScroll,
@@ -951,9 +960,15 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
                 managerStillOpenAfterEsc,
                 roState,
                 dupState,
+                mgrBgBeforeSettings,
+                mgrBgWithSettings,
+                settingsBgWithSettings,
             };
         })()`);
         await cdp.send('Emulation.clearDeviceMetricsOverride');
+        assert.equal(managerOverhaulCheck.mgrBgBeforeSettings, 'rgba(0, 0, 0, 0.5)');
+        assert.equal(managerOverhaulCheck.mgrBgWithSettings, 'rgba(0, 0, 0, 0)', 'Underlying Manager backdrop must become transparent while Settings sub-modal is open so darkening is not additive');
+        assert.equal(managerOverhaulCheck.settingsBgWithSettings, 'rgba(0, 0, 0, 0.5)');
         assert.equal(managerOverhaulCheck.stickyPos, 'sticky', 'Library section headers must use position: sticky');
         assert.ok(
             managerOverhaulCheck.hdrTopAfterScroll >= managerOverhaulCheck.stickyBottomAfterScroll - 1,
