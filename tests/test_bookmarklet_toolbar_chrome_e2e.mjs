@@ -1114,9 +1114,9 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
             const drawer = sr.getElementById('folder-drawer');
             const drawerOpenAfterCreate = !drawer.classList.contains('hidden');
 
-            // 3. Double-click "📁 QC" title in Folder drawer to rename inline to "Review"
-            const drawerTitleSpan = [...drawer.querySelectorAll('span')].find((s) =>
-                s.textContent.includes('📁 QC')
+            // 3. Double-click "QC" title in Folder drawer to rename inline to "Review"
+            const drawerTitleSpan = [...drawer.querySelectorAll('span')].find(
+                (s) => s.textContent.trim() === 'QC' && s.querySelector('.bt-icon-folder')
             );
             drawerTitleSpan.dispatchEvent(
                 new MouseEvent('dblclick', { bubbles: true, composed: true })
@@ -1151,10 +1151,10 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
         assert.equal(scenario3.hasInlineInputAfterClick, true, 'Clicking + Folder must open inline input pill');
         assert.equal(scenario3.hasInlineInputAfterEsc, false, 'Pressing Escape must close inline input pill');
         assert.equal(scenario3.managerStillOpenAfterEsc, true, 'Manager modal must remain open when Escape closes inline pill');
-        assert.equal(scenario3.folderPillTextAfterCreate, '📁 QC(0)');
+        assert.equal(scenario3.folderPillTextAfterCreate, 'QC(0)');
         assert.equal(scenario3.drawerOpenAfterCreate, true);
         assert.equal(scenario3.renameInitialValue, 'QC');
-        assert.equal(scenario3.folderPillTextAfterRename, '📁 Review(0)');
+        assert.equal(scenario3.folderPillTextAfterRename, 'Review(0)');
         assert.equal(scenario3.storedFolderName, 'Review');
 
         // =====================================================================
