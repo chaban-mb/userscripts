@@ -778,15 +778,17 @@ test('Library cards do NOT render any <select> folder chooser, and clicking a �
     const drawer = overlayRoot.getElementById('folder-drawer');
     assert.equal(drawer.classList.contains('hidden'), true);
 
-    // Now click the "📁 Edit" badge on a Library card placed inside folder:edit
+    // Now click the folder badge on a Library card placed inside folder:edit
     const folderBadgeBtn = libraryGrid.querySelector('[data-folder-badge="folder:edit"]');
-    assert.ok(folderBadgeBtn, 'Expected clickable 📁 Edit badge on folder-placed Library card');
-    assert.match(folderBadgeBtn.textContent, /📁\s*Edit/);
+    assert.ok(folderBadgeBtn, 'Expected clickable folder Edit badge on folder-placed Library card');
+    assert.equal(folderBadgeBtn.textContent, 'Edit');
+    assert.ok(folderBadgeBtn.querySelector('.bt-icon-folder'), 'Expected folder SVG icon inside card folder badge');
     folderBadgeBtn.click();
 
     // Clicking the badge must open the sticky folder drawer for folder:edit
     assert.equal(drawer.classList.contains('hidden'), false);
-    assert.match(drawer.textContent, /📁\s*Edit/);
+    assert.ok(drawer.textContent.includes('Edit'));
+    assert.ok(drawer.querySelector('.bt-icon-folder'), 'Expected folder SVG icon inside folder drawer header');
 
     ui.destroy();
 });
@@ -817,15 +819,18 @@ test('Toolbar renders displayLabel, ⚠ indicator for removed scripts, folder dr
     const buttons = toolbarRoot.querySelectorAll('button');
     const labels = buttons.map((b) => b.textContent);
     assert.ok(labels.some((t) => t.includes('Approve All')));
-    assert.ok(labels.some((t) => t.includes('Legacy ⚠')));
-    assert.ok(labels.some((t) => t.includes('Edit ▾')));
+    const legacyBtn = buttons.find((b) => b.textContent.includes('Legacy'));
+    assert.ok(legacyBtn && legacyBtn.querySelector('.bt-icon-warning'), 'Expected warning SVG icon on removed script button');
+    const folderBtn = buttons.find((b) => b.dataset.folderId === 'folder:edit');
+    assert.ok(folderBtn && folderBtn.textContent.includes('Edit') && folderBtn.querySelector('.bt-icon-chevron-down'));
 
-    // ⌘ utility button shows amber dot because old_removed is placed in layout
+    // ⌘ utility button shows SVG command icon + amber dot because old_removed is placed in layout
+    const paletteUtilBtn = toolbarRoot.querySelector('[data-action="open-palette"]');
+    assert.ok(paletteUtilBtn && paletteUtilBtn.querySelector('.bt-icon-command'));
     const removedDot = toolbarRoot.querySelector('[data-removed-badge="true"]');
     assert.ok(removedDot, 'Expected amber dot indicator on ⌘ button when removed script is placed');
 
     // Clicking folder button opens dropdown; clicking item executes script and closes dropdown
-    const folderBtn = buttons.find((b) => b.textContent.includes('Edit ▾'));
     folderBtn.click();
 
     const dropdownItems = toolbarRoot.querySelectorAll('.bt-dropdown-item');
@@ -3743,7 +3748,8 @@ test('Command Palette keeps settings open in place, restores sub-menu entry poin
     assert.equal(subItems[0].dataset.commandId, 'sub-back');
     assert.equal(subItems[0].classList.contains('bt-palette-item-active'), true);
     assert.equal(subItems[0].querySelector('.bt-badge'), null);
-    assert.equal(subItems[0].textContent.startsWith('← Back'), true);
+    assert.equal(subItems[0].textContent.startsWith('Back'), true);
+    assert.ok(subItems[0].querySelector('.bt-icon-arrow-left'), 'Expected arrow-left SVG icon on Back row');
 
     const autoRow = paletteList.querySelector('[data-command-id="set-orientation:auto"]');
     const horizRow = paletteList.querySelector('[data-command-id="set-orientation:horizontal"]');
@@ -3751,8 +3757,8 @@ test('Command Palette keeps settings open in place, restores sub-menu entry poin
     assert.equal(autoRow.querySelector('.bt-badge').textContent, 'Active');
     assert.equal(horizRow.querySelector('.bt-badge'), null);
     assert.equal(vertRow.querySelector('.bt-badge'), null);
-    assert.equal(autoRow.textContent.startsWith('⚙'), false);
-    assert.equal(horizRow.textContent.startsWith('⚙'), false);
+    assert.equal(Boolean(autoRow.querySelector('.bt-icon-settings')), false);
+    assert.equal(Boolean(horizRow.querySelector('.bt-icon-settings')), false);
 
     // Live preview option stays in sub-view & moves Active badge + desktop click re-focuses input
     const beforePreviewFocus = focusCount;
@@ -4437,6 +4443,92 @@ test('Manager Option A read-only pack code viewer supports Copy code, Duplicate 
     assert.equal(editorBackdrop.classList.contains('hidden'), true);
     assert.ok(overlayRoot.querySelector('[data-library-card="local:old_removed"]'));
     assert.ok(stateChanges.some((c) => c.localScripts && c.localScripts['local:old_removed']));
+
+    ui.destroy();
+});
+
+test('Unified SVG icon system renders accessible createElementNS SVGs across Manager, Palette, Popovers, and Editor', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({ url: 'https://musicbrainz.org/release/123/edit' }),
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+
+    // Manager header buttons: plus, settings (static center circle + rotating .bt-gear-teeth), close
+    const newLocalBtn = overlayRoot.getElementById('btn-new-local');
+    assert.ok(newLocalBtn.querySelector('.bt-icon-plus'), 'Expected plus SVG on New Local Script');
+    const mgrSettingsBtn = overlayRoot.getElementById('btn-manager-settings');
+    const gearSvg = mgrSettingsBtn.querySelector('.bt-icon-settings');
+    assert.ok(gearSvg, 'Expected settings gear SVG on Manager Settings button');
+    assert.ok(gearSvg.querySelector('circle'), 'Expected static center circle inside settings gear SVG');
+    assert.ok(gearSvg.querySelector('.bt-gear-teeth'), 'Expected separate .bt-gear-teeth path for rotation');
+    assert.equal(gearSvg.getAttribute('aria-hidden'), 'true');
+    const mgrClose = overlayRoot.getElementById('manager-close');
+    assert.ok(mgrClose.querySelector('.bt-icon-close'), 'Expected close SVG on Manager close button');
+    assert.ok(mgrClose.getAttribute('aria-label'), 'Icon-only close button must set aria-label');
+
+    // Search help (?) and site toggle (globe -> check)
+    assert.ok(overlayRoot.getElementById('mgr-search-help').querySelector('.bt-icon-help'));
+    const siteToggle = overlayRoot.getElementById('mgr-only-site');
+    assert.ok(siteToggle.querySelector('.bt-icon-globe'), 'Inactive site toggle must render globe SVG');
+    siteToggle.click();
+    assert.ok(siteToggle.querySelector('.bt-icon-check'), 'Active site toggle must render check SVG');
+    siteToggle.click();
+
+    // Toolbar strip: star SVG, folder + chevron-down SVG, + Folder plus SVG
+    const strip = overlayRoot.getElementById('toolbar-strip');
+    assert.ok(strip.querySelector('.bt-icon-star'), 'Pinned toolbar pill must render star SVG');
+    assert.ok(strip.querySelector('.bt-icon-folder'), 'Folder pill must render folder SVG');
+    assert.ok(strip.querySelector('.bt-icon-chevron-down'), 'Folder pill must render chevron-down SVG');
+    assert.ok(strip.querySelector('[data-action="add-folder"]').querySelector('.bt-icon-plus'));
+
+    // Folder drawer: unplace close SVG & pin star SVG
+    const drawer = overlayRoot.getElementById('folder-drawer');
+    assert.ok(drawer.querySelector('[data-action="remove-from-folder"]').querySelector('.bt-icon-close'));
+    assert.ok(drawer.querySelector('[data-action="pin-toolbar"]').querySelector('.bt-icon-star'));
+
+    // Library cards: grip SVG, star SVG (.bt-star-path), warning SVG on removed card
+    const grid = overlayRoot.getElementById('library-grid');
+    assert.ok(grid.querySelector('.bt-icon-grip'), 'Library card must render grip SVG');
+    assert.ok(grid.querySelector('.bt-star-path'), 'Library card star SVG must include .bt-star-path for smooth fill');
+    const removedCard = grid.querySelector('[data-library-card="pack:chaban-bookmarklets/old_removed"]');
+    assert.ok(removedCard.querySelector('.bt-icon-warning'), 'Removed pack card must render warning SVG');
+
+    // Pack script ⓘ popover: code SVG on View code; pack header ⓘ popover: external-link SVG
+    const packCard = grid.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]');
+    packCard.querySelector('[data-action="script-info"]').click();
+    const scriptPop = grid.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]').querySelector('.bt-popover');
+    assert.ok(scriptPop.querySelector('.bt-icon-code'), 'Pack script popover View code must render code SVG');
+
+    overlayRoot.querySelector('[data-pack-info="chaban-bookmarklets"]').click();
+    assert.ok(overlayRoot.getElementById('pack-info-popover').querySelector('.bt-icon-external-link'));
+
+    // Editor modal: external-link SVG on @match docs & close SVG
+    newLocalBtn.click();
+    const editorBackdrop = overlayRoot.getElementById('editor-backdrop');
+    assert.ok(editorBackdrop.querySelector('.bt-icon-external-link'));
+    assert.ok(overlayRoot.getElementById('editor-close').querySelector('.bt-icon-close'));
+    overlayRoot.getElementById('editor-close').click();
+
+    // Command Palette: command SVG, help SVG, close SVG, settings SVG
+    ui.openPalette();
+    assert.ok(overlayRoot.getElementById('palette-backdrop').querySelector('.bt-icon-command'));
+    assert.ok(overlayRoot.getElementById('palette-search-help').querySelector('.bt-icon-help'));
+    assert.ok(overlayRoot.getElementById('palette-close').querySelector('.bt-icon-close'));
+    assert.ok(overlayRoot.getElementById('palette-open-settings').querySelector('.bt-icon-settings'));
+
+    // Micro-interaction & reduced-motion CSS invariants
+    const overlayCss =
+        overlayRoot.adoptedStyleSheets?.[0]?.cssText ||
+        overlayRoot.querySelector('style')?.textContent ||
+        '';
+    assert.match(overlayCss, /\.bt-gear-teeth\s*\{[^}]*transform-box:\s*view-box;[^}]*transform-origin:\s*8px 8px;/s);
+    assert.match(overlayCss, /\.bt-star-path\s*\{[^}]*fill:\s*rgba\(251,\s*191,\s*36,\s*0\);/s);
+    assert.match(overlayCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
 
     ui.destroy();
 });
