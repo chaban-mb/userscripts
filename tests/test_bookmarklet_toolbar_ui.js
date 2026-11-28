@@ -4648,6 +4648,65 @@ test('Toolbar pills, Folder title, and Folder chips use pencil icons to rename w
     ui.destroy();
 });
 
+test('Pack info button sits beside pack metadata (1A) and Toolbar Matches this page toggle hides non-matching pills (2C)', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const sample = createSampleState({ url: 'https://musicbrainz.org/release/123/edit' });
+    // Add non-matching YouTube script onto Toolbar layout
+    sample.layout.push({ type: 'script', scriptId: 'local:yt_helper', label: 'YT Helper' });
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: sample,
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+
+    // 1A: Pack info button sits inside left metadata group, counter sits alone on the right
+    const packHdr = overlayRoot.querySelector('[data-pack-section="chaban-bookmarklets"]');
+    assert.ok(packHdr);
+    const hdrLeft = packHdr.children[0];
+    const hdrRight = packHdr.children[1];
+    assert.ok(hdrLeft.querySelector('[data-pack-info="chaban-bookmarklets"]'), 'Pack info button must sit beside pack metadata in left group (1A)');
+    assert.equal(Boolean(hdrRight.querySelector('[data-pack-info="chaban-bookmarklets"]')), false, 'Pack info button must not sit on the right next to counter');
+    assert.equal(hdrRight.children.length, 1);
+    assert.ok(hdrRight.querySelector('.bt-group-count'));
+
+    // 2C: Toolbar Matches this page toggle defaults off (fading YT Helper), and hides non-matching pills when active
+    const tbToggle = overlayRoot.getElementById('toolbar-only-site');
+    assert.ok(tbToggle, 'Expected #toolbar-only-site toggle pill in Toolbar Layout header (2C)');
+    assert.equal(tbToggle.getAttribute('aria-pressed'), 'false');
+    assert.ok(tbToggle.querySelector('.bt-icon-globe'));
+
+    const strip = overlayRoot.getElementById('toolbar-strip');
+    const ytPillBefore = strip.querySelector('[data-toolbar-script="local:yt_helper"]');
+    assert.ok(ytPillBefore && ytPillBefore.classList.contains('bt-pill-dimmed'));
+    assert.equal(Boolean(strip.querySelector('[data-toolbar-hidden-count]')), false);
+
+    tbToggle.click();
+    assert.equal(tbToggle.getAttribute('aria-pressed'), 'true');
+    assert.ok(tbToggle.querySelector('.bt-icon-check'));
+    assert.equal(Boolean(strip.querySelector('[data-toolbar-script="local:yt_helper"]')), false, 'Non-matching YT Helper pill must be hidden when Toolbar Matches this page is active');
+    assert.ok(strip.querySelector('[data-toolbar-script="pack:chaban-bookmarklets/approve_all"]'), 'Matching pill must remain visible');
+    const hiddenNote = strip.querySelector('[data-toolbar-hidden-count]');
+    assert.ok(hiddenNote && /1 hidden/.test(hiddenNote.textContent), 'Expected "1 hidden" indicator in toolbar strip');
+
+    // Toggle back off restores faded YT Helper pill
+    tbToggle.click();
+    assert.equal(tbToggle.getAttribute('aria-pressed'), 'false');
+    assert.ok(strip.querySelector('[data-toolbar-script="local:yt_helper"]'));
+    assert.equal(Boolean(strip.querySelector('[data-toolbar-hidden-count]')), false);
+
+    // Selected folder pill white icon contrast rule
+    const overlayCss =
+        overlayRoot.adoptedStyleSheets?.[0]?.cssText ||
+        overlayRoot.querySelector('style')?.textContent ||
+        '';
+    assert.match(overlayCss, /\.bt-pill-selected\s+\.bt-icon-folder/);
+
+    ui.destroy();
+});
+
 
 
 
