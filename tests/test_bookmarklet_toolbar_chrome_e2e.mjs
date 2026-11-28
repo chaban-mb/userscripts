@@ -886,17 +886,20 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
             libSection.scrollTop = 0;
             await new Promise((r) => setTimeout(r, 15));
 
+            const modalRect = sr.querySelector('#manager-backdrop .bt-modal').getBoundingClientRect().toJSON();
             const packInfoBtn = sr.querySelector('[data-pack-info]');
             packInfoBtn?.click();
             await new Promise((r) => setTimeout(r, 15));
             const packPop = sr.getElementById('pack-info-popover');
             const packPopVisible = Boolean(packPop && !packPop.classList.contains('hidden'));
             const packPopText = packPop ? packPop.textContent : '';
+            const packPopRect = packPop ? packPop.getBoundingClientRect().toJSON() : null;
 
             sr.getElementById('mgr-search-help')?.click();
             await new Promise((r) => setTimeout(r, 15));
             const helpPop = sr.getElementById('mgr-search-help-popover');
             const helpPopVisible = Boolean(helpPop && !helpPop.classList.contains('hidden'));
+            const helpPopRect = helpPop ? helpPop.getBoundingClientRect().toJSON() : null;
             sr.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
             await new Promise((r) => setTimeout(r, 15));
             const helpPopClosedByEsc = Boolean(helpPop && helpPop.classList.contains('hidden'));
@@ -937,9 +940,13 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
                 stickyPos,
                 hdrTopAfterScroll,
                 stickyBottomAfterScroll,
+                modalRect,
                 packPopVisible,
                 packPopHasAuthor: /chaban/i.test(packPopText),
+                packPopRect,
                 helpPopVisible,
+                helpPopRect,
+                cardDraggableByDefault: approveCard ? approveCard.draggable : null,
                 helpPopClosedByEsc,
                 managerStillOpenAfterEsc,
                 roState,
@@ -954,7 +961,18 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
         );
         assert.equal(managerOverhaulCheck.packPopVisible, true);
         assert.equal(managerOverhaulCheck.packPopHasAuthor, true);
+        assert.ok(
+            managerOverhaulCheck.packPopRect.right <= managerOverhaulCheck.modalRect.right &&
+                managerOverhaulCheck.packPopRect.left >= managerOverhaulCheck.modalRect.left,
+            `Pack ⓘ popover must open inside Manager modal (pop=${JSON.stringify(managerOverhaulCheck.packPopRect)}, modal=${JSON.stringify(managerOverhaulCheck.modalRect)})`
+        );
         assert.equal(managerOverhaulCheck.helpPopVisible, true);
+        assert.ok(
+            managerOverhaulCheck.helpPopRect.right <= managerOverhaulCheck.modalRect.right &&
+                managerOverhaulCheck.helpPopRect.left >= managerOverhaulCheck.modalRect.left,
+            `Search Syntax ? popover must open inside Manager modal (pop=${JSON.stringify(managerOverhaulCheck.helpPopRect)}, modal=${JSON.stringify(managerOverhaulCheck.modalRect)})`
+        );
+        assert.equal(managerOverhaulCheck.cardDraggableByDefault, false, 'Library cards must only be draggable via the ⠿ grip handle');
         assert.equal(managerOverhaulCheck.helpPopClosedByEsc, true, 'Escape must close ? search help popover');
         assert.equal(managerOverhaulCheck.managerStillOpenAfterEsc, true, 'Escape closing popover must keep Manager open');
         assert.equal(managerOverhaulCheck.roState.open, true);
