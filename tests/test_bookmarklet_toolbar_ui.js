@@ -4211,7 +4211,7 @@ test('Manager renders sticky grouped sections with pack headers, orthogonal Matc
     // 5. Drift-free ? search help popover lists every Core manager namespace and inserts example on click
     assert.ok(helpBtn);
     helpBtn.click();
-    const helpPop = overlayRoot.querySelector('.bt-search-help-popover');
+    const helpPop = overlayRoot.getElementById('mgr-search-help-popover');
     assert.ok(helpPop && !helpPop.classList.contains('hidden'));
     for (const ns of Core.getSearchNamespaces('manager')) {
         assert.equal(
@@ -4225,6 +4225,86 @@ test('Manager renders sticky grouped sections with pack headers, orthogonal Matc
     authorExampleBtn.click();
     assert.equal(mgrSearch.value, 'author:chaban');
     assert.equal(libGrid.querySelectorAll('.bt-library-card').length, 3);
+
+    ui.destroy();
+});
+
+test('Command Palette shares unified search namespaces, renders drift-free ? help popover, and Escape closes popovers before modals', () => {
+    const Core = require('../lib/BookmarkletToolbarCore.js');
+    const sample = createSampleState({ url: 'https://musicbrainz.org/release/123/edit' });
+    sample.packs['chaban-bookmarklets'].author = 'chaban';
+
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: sample,
+        callbacks: {},
+    });
+
+    ui.openPalette();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const paletteSearch = overlayRoot.getElementById('palette-search');
+    const paletteChips = overlayRoot.getElementById('palette-chips');
+    const paletteList = overlayRoot.getElementById('palette-list');
+    const paletteHelpBtn = overlayRoot.getElementById('palette-search-help');
+    const paletteBackdrop = overlayRoot.getElementById('palette-backdrop');
+
+    // 1. Unified script search parity: label, custom layout label ("mv t"), id, author:, pack:, folder:, match:
+    paletteSearch.value = 'mv t';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.ok(paletteList.querySelector('[data-script-id="local:tracklist"]'));
+
+    paletteSearch.value = 'author:chaban';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(paletteChips.querySelector('.bt-palette-chip-active').dataset.chipScope, 'scripts');
+    assert.ok(paletteList.querySelector('[data-script-id="pack:chaban-bookmarklets/approve_all"]'));
+    assert.equal(Boolean(paletteList.querySelector('[data-script-id="local:tracklist"]')), false);
+
+    paletteSearch.value = 'folder:Edit';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.equal(paletteChips.querySelector('.bt-palette-chip-active').dataset.chipScope, 'scripts');
+    assert.ok(paletteList.querySelector('[data-script-id="local:tracklist"]'));
+    assert.equal(Boolean(paletteList.querySelector('[data-script-id="pack:chaban-bookmarklets/approve_all"]')), false);
+
+    paletteSearch.value = 'match:release';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    assert.ok(paletteList.querySelector('[data-script-id="local:tracklist"]'));
+
+    // 2. Drift-free ? search help popover in Command Palette
+    assert.ok(paletteHelpBtn);
+    paletteHelpBtn.click();
+    const palHelpPop = overlayRoot.getElementById('palette-search-help-popover');
+    assert.ok(palHelpPop && !palHelpPop.classList.contains('hidden'));
+    for (const ns of Core.getSearchNamespaces('palette')) {
+        assert.equal(
+            palHelpPop.textContent.includes(ns.prefix),
+            true,
+            `Expected palette ? help popover to document ${ns.prefix}`
+        );
+    }
+
+    // Pressing Escape closes ONLY the ? help popover, keeping Command Palette open (Review Focus #2)
+    paletteSearch.dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
+    assert.equal(palHelpPop.classList.contains('hidden'), true);
+    assert.equal(paletteBackdrop.classList.contains('hidden'), false);
+
+    // Entering sub-view hides #palette-search-help
+    paletteSearch.value = 'settings:';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    paletteList.querySelector('[data-command-id="sub-dock-orientation"]').click();
+    assert.equal(paletteHelpBtn.classList.contains('hidden'), true);
+    paletteList.querySelector('[data-command-id="sub-back"]').click();
+    assert.equal(paletteHelpBtn.classList.contains('hidden'), false);
+
+    // 3. Manager Escape closes ONLY open ⓘ / ? popover without dismissing Manager (Review Focus #2)
+    ui.openManager();
+    const mgrBackdrop = overlayRoot.getElementById('manager-backdrop');
+    overlayRoot.getElementById('mgr-search-help').click();
+    assert.equal(overlayRoot.getElementById('mgr-search-help-popover').classList.contains('hidden'), false);
+    overlayRoot.dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
+    assert.equal(overlayRoot.getElementById('mgr-search-help-popover').classList.contains('hidden'), true);
+    assert.equal(mgrBackdrop.classList.contains('hidden'), false);
 
     ui.destroy();
 });
