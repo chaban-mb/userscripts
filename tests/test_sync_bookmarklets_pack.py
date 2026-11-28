@@ -133,6 +133,61 @@ class SyncBookmarkletsPackTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, msg=res.stderr)
 
+    def test_validate_manifest_author_and_match_patterns(self) -> None:
+        with_author = dict(VALID_SAMPLE_MANIFEST, author="chaban")
+        validated = sync_bookmarklets_pack.validate_manifest(with_author)
+        self.assertEqual(validated["author"], "chaban")
+
+        bad_author = dict(VALID_SAMPLE_MANIFEST, author=123)
+        with self.assertRaises(ValueError):
+            sync_bookmarklets_pack.validate_manifest(bad_author)
+
+        bad_script_author = dict(
+            VALID_SAMPLE_MANIFEST,
+            scripts=[dict(VALID_SAMPLE_MANIFEST["scripts"][0], author=["chaban"])],
+        )
+        with self.assertRaises(ValueError):
+            sync_bookmarklets_pack.validate_manifest(bad_script_author)
+
+        invalid_match = dict(
+            VALID_SAMPLE_MANIFEST,
+            scripts=[dict(VALID_SAMPLE_MANIFEST["scripts"][0], match=["not-a-valid-pattern"])],
+        )
+        with self.assertRaises(ValueError):
+            sync_bookmarklets_pack.validate_manifest(invalid_match)
+
+        ftp_match = dict(
+            VALID_SAMPLE_MANIFEST,
+            scripts=[dict(VALID_SAMPLE_MANIFEST["scripts"][0], match=["ftp://example.com/*"])],
+        )
+        with self.assertRaises(ValueError):
+            sync_bookmarklets_pack.validate_manifest(ftp_match)
+
+        all_urls_script = dict(VALID_SAMPLE_MANIFEST["scripts"][0], match=["<all_urls>"])
+        valid_all_urls = dict(VALID_SAMPLE_MANIFEST, scripts=[all_urls_script])
+        self.assertEqual(
+            sync_bookmarklets_pack.validate_manifest(valid_all_urls)["scripts"][0]["match"],
+            ["<all_urls>"],
+        )
+
+    def test_cli_supports_multiple_sources(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            p1 = Path(tmp) / "pack1.json"
+            p2 = Path(tmp) / "pack2.json"
+            out = Path(tmp) / "packs.js"
+            m1 = dict(VALID_SAMPLE_MANIFEST, id="pack-one", author="chaban")
+            m2 = dict(VALID_SAMPLE_MANIFEST, id="pack-two", author="other")
+            p1.write_text(json.dumps(m1), encoding="utf-8")
+            p2.write_text(json.dumps(m2), encoding="utf-8")
+
+            rc = sync_bookmarklets_pack.main(
+                ["--source", str(p1), "--source", str(p2), "--output", str(out)]
+            )
+            self.assertEqual(rc, 0)
+            content = out.read_text(encoding="utf-8")
+            self.assertIn('"pack-one"', content)
+            self.assertIn('"pack-two"', content)
+
     def test_generated_bundled_packs_file_contains_25_scripts(self) -> None:
         lib_file = Path(__file__).resolve().parent.parent / "lib" / "BookmarkletToolbarPacks.js"
         self.assertTrue(lib_file.exists(), "lib/BookmarkletToolbarPacks.js must exist")

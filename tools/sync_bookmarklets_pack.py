@@ -3,8 +3,35 @@
 
 import argparse
 import json
+import re
 import urllib.request
 from pathlib import Path
+
+HOST_CHARS_RE = re.compile(r"^[a-z0-9.-]+(?::\d+)?$", re.IGNORECASE)
+MATCH_PATTERN_RE = re.compile(r"^(\*|https?)://([^/]+)(/.*)$", re.IGNORECASE)
+
+
+def is_valid_match_pattern(pattern: str) -> bool:
+    """Validates Violentmonkey/Chrome @match syntax (mirrors BookmarkletToolbarCore)."""
+    if not isinstance(pattern, str):
+        return False
+    trimmed = pattern.strip()
+    if not trimmed:
+        return False
+    if trimmed == "<all_urls>":
+        return True
+    m = MATCH_PATTERN_RE.match(trimmed)
+    if not m:
+        return False
+    host = m.group(2).lower()
+    if host == "*":
+        return True
+    if host.startswith("*."):
+        base = host[2:]
+        return bool(base) and not base.startswith(".") and not base.endswith(".") and ".." not in base and bool(HOST_CHARS_RE.match(base))
+    if "*" in host:
+        return False
+    return not host.startswith(".") and not host.endswith(".") and ".." not in host and bool(HOST_CHARS_RE.match(host))
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SOURCE = REPO_ROOT.parent / "bookmarklets" / "bookmarklets.json"
@@ -34,7 +61,7 @@ def validate_manifest(data: dict) -> dict:
         if not isinstance(val, str) or not val.strip():
             raise ValueError(f"Manifest field '{field}' must be a non-empty string.")
 
-    for opt_field in ("description", "homepage"):
+    for opt_field in ("author", "description", "homepage"):
         if opt_field in data and data[opt_field] is not None:
             if not isinstance(data[opt_field], str):
                 raise ValueError(f"Manifest field '{opt_field}' must be a string.")
@@ -58,7 +85,7 @@ def validate_manifest(data: dict) -> dict:
             raise ValueError(f"Duplicate script id '{script_id}' at scripts[{idx}].")
         seen_ids.add(script_id)
 
-        for opt_str in ("label", "description", "folder"):
+        for opt_str in ("label", "description", "folder", "author"):
             if opt_str in script and script[opt_str] is not None:
                 if not isinstance(script[opt_str], str):
                     raise ValueError(f"scripts[{idx}].{opt_str} must be a string.")
@@ -67,8 +94,8 @@ def validate_manifest(data: dict) -> dict:
         if not isinstance(match_patterns, list) or not match_patterns:
             raise ValueError(f"scripts[{idx}].match must be a non-empty list of match pattern strings.")
         for m_idx, pattern in enumerate(match_patterns):
-            if not isinstance(pattern, str) or not pattern.strip():
-                raise ValueError(f"scripts[{idx}].match[{m_idx}] must be a non-empty string.")
+            if not isinstance(pattern, str) or not is_valid_match_pattern(pattern):
+                raise ValueError(f"scripts[{idx}].match[{m_idx}] must be a valid @match pattern string.")
 
     return data
 
@@ -117,18 +144,20 @@ def render_packs_module(manifests: list[dict]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Sync a bookmarklets.json manifest into lib/BookmarkletToolbarPacks.js."
+        description="Sync one or more bookmarklets.json manifests into lib/BookmarkletToolbarPacks.js."
     )
     parser.add_argument(
         "--source",
+        action="append",
         type=Path,
-        default=DEFAULT_SOURCE,
-        help="Path to local bookmarklets.json (default: ../bookmarklets/bookmarklets.json)",
+        default=None,
+        help="Path to local bookmarklets.json (repeatable; default: ../bookmarklets/bookmarklets.json)",
     )
     parser.add_argument(
         "--url",
+        action="append",
         default=None,
-        help="HTTP/HTTPS URL to fetch bookmarklets.json from (overrides --source when provided)",
+        help="HTTP/HTTPS URL to fetch bookmarklets.json from (repeatable; overrides default --source)",
     )
     parser.add_argument(
         "--output",
@@ -138,15 +167,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    manifest = load_manifest(source=args.source, url=args.url)
-    js_content = render_packs_module([manifest])
+    manifests: list[dict] = []
+    if args.url:
+        for url in args.url:
+            manifests.append(load_manifest(url=url))
+    if args.source:
+        for src in args.source:
+            manifests.append(load_manifest(source=src))
+    if not manifests:
+        manifests.append(load_manifest(source=DEFAULT_SOURCE))
+
+    js_content = render_packs_module(manifests)
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(js_content, encoding="utf-8")
-    print(
-        f"Synced pack '{manifest['id']}' ({len(manifest['scripts'])} scripts) -> {output_path}"
-    )
+    summary = ", ".join(f"'{m['id']}' ({len(m['scripts'])} scripts)" for m in manifests)
+    print(f"Synced {len(manifests)} pack(s): {summary} -> {output_path}")
     return 0
 
 
