@@ -65,13 +65,13 @@ All transitions are fast (`120ms–220ms ease`) and respect `@media (prefers-red
 
 | Control / Icon | Resting | Hover | Active / Open / Toggled |
 |----------------|---------|-------|-------------------------|
-| **Star (`.bt-star-btn`)** | `color: var(--bt-muted)`, `fill: none` | `color: #fbbf24`, `fill: rgba(251, 191, 36, 0.22)`, `transform: scale(1.1)` | `.bt-star-active`: `color: #fbbf24`, `fill: currentColor`; hover deepens to `#d97706` (light) / `#fcd34d` (dark) + `scale(1.1)` |
+| **Star (`.bt-star-btn`)** | `color: var(--bt-muted)`, `fill: rgba(251, 191, 36, 0)` (transparent so CSS interpolates smoothly instead of snapping from `none`) | `color: #fbbf24`, `fill: rgba(251, 191, 36, 0.22)`, `<svg>` `transform: scale(1.1)` (`transform-origin: center`) | `.bt-star-active`: `color: #fbbf24`, `fill: rgba(245, 158, 11, 1)` (dark: `rgba(251, 191, 36, 1)`); hover deepens + `<svg>` `scale(1.1)` |
 | **Trash (`.bt-mini-btn-danger`)** | `color: var(--bt-fg)`, `border: var(--bt-border)` | `color: var(--bt-danger)`, `border-color: var(--bt-danger)`, `background: rgba(239, 68, 68, 0.1)` (dark: `rgba(248, 113, 113, 0.16)`) | — |
 | **Info / Edit (`.bt-mini-btn`)** | `color: var(--bt-fg)`, `border: var(--bt-border)` | `color: var(--bt-primary)`, `border-color: var(--bt-primary)`, `background: var(--bt-hover-bg)` | `.bt-mini-btn-active`: `color: var(--bt-primary)`, `border-color: var(--bt-primary)`, `background: rgba(124, 58, 237, 0.1)` (dark: `rgba(139, 92, 246, 0.18)`) |
-| **Settings Gear** | `color: currentColor` | Gear SVG rotates `35deg` (`220ms ease`) and tints `var(--bt-primary)` | — |
+| **Settings Gear** | Mathematically centered 6-tooth gear at `(8, 8)`, `maxRadius <= 6.25` (1px clearance inside `0..16` viewBox at all angles, zero wobble/clipping) | Gear `<svg>` rotates `30deg` (`220ms ease`, `transform-origin: center`) and tints `var(--bt-primary)` | — |
 | **Drag Grip (`.bt-grip`)** | `color: var(--bt-muted)` | `color: var(--bt-fg)`, subtle `background: var(--bt-hover-bg)`, `border-radius: 4px`, `cursor: grab` | `:active`: `cursor: grabbing` |
 | **Site Toggle (`globe` ↔ `check`)** | Muted outline + `globe` SVG | `background: var(--bt-hover-bg)`, `color: var(--bt-fg)` | Emerald green (`#059669` light / `#34d399` dark) + `check` SVG |
-| **Folder Pill + Chevron** | Amber folder SVG + muted chevron | Border intensifies to `var(--bt-amber)` | When folder drawer/dropdown is open, chevron rotates `180deg` and tints `var(--bt-amber)` |
+| **Folder Pill + Chevron** | Amber folder SVG + muted chevron centered at `(8, 8)` (`M4.2 6.1 8 9.9l3.8-3.8`) | Border intensifies to `var(--bt-amber)` | When folder drawer/dropdown is open, chevron rotates `180deg` (`transform-origin: center`) and tints `var(--bt-amber)` |
 | **Folder Badge (`.bt-badge-folder`)** | Amber folder SVG + `var(--bt-border)` | `border-color: var(--bt-primary)`, `background: var(--bt-hover-bg)` | — |
 | **Help (`?` `.bt-help-btn`)** | Muted `help` SVG | `border-color: var(--bt-primary)`, `color: var(--bt-primary)` | `.bt-help-btn-active`: soft purple tint bg + purple border/icon |
 | **Close (`×` `.bt-close-btn`)** | Muted `close` SVG | `color: var(--bt-fg)`, `background: var(--bt-hover-bg)` | Folder item unplace `×`: red danger tint hover (`var(--bt-danger)`) |
