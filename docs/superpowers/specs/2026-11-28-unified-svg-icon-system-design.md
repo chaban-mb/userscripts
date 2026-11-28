@@ -90,3 +90,17 @@ All transitions are fast (`120ms–220ms ease`) and respect `@media (prefers-red
 3. **Test Selectors:**
    - Replace any remaining `textContent`-based icon queries (`'★'`, `'☆'`, `'📁'`, `'⚙'`, `'⌘'`, `'×'`, `'?'`, `'⚠'`, `'←'`) in `tests/test_bookmarklet_toolbar_ui.js` and `tests/test_bookmarklet_toolbar_chrome_e2e.mjs` with semantic `data-action`, `data-icon`, or `id` selectors, while verifying the expected `.bt-icon-<kind>` SVG is rendered.
    - Verify TrustedHTML / strict CSP YouTube E2E and desktop + mobile Chrome E2E stay 100% green.
+
+---
+
+## 6. Toolbar & Folder Inline Rename UX (Desktop & Mobile)
+
+To make relabeling equally accessible on desktop and mobile touchscreens without crowding pills:
+
+1. **Folder Drawer Header:** Replace double-click on the folder title with a dedicated square `edit` pencil button (`[data-action="rename-folder"]`) right beside `[data-action="delete-folder"]` on both Desktop and Mobile.
+2. **Toolbar Strip Script Pills:** Remove the redundant `★` unpin star from Toolbar pills (unpinning remains available via the Library card star or dragging back to Library) and add an inline `edit` pencil button (`[data-action="rename-toolbar-item"]`) to relabel the button (keeping `dblclick` as a desktop shortcut).
+3. **Folder Drawer Script Chips:** Remove the `☆` star from Folder chips and add an inline `edit` pencil button (`[data-action="rename-folder-item"]`) beside `[data-action="remove-from-folder"]` (`×`), keeping each chip to 2 compact icons (`[Label] [edit] [×]`).
+4. **Helper Copy:**
+   - Folder drawer help text: `"Double-click chip to rename"`.
+   - Manager header subtitle: plain concise text without legacy Unicode emojis (`"Drag scripts by their handle into Toolbar or Folders, or star a card to pin."`).
+

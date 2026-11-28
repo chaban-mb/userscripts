@@ -4479,17 +4479,20 @@ test('Unified SVG icon system renders accessible createElementNS SVGs across Man
     assert.ok(siteToggle.querySelector('.bt-icon-check'), 'Active site toggle must render check SVG');
     siteToggle.click();
 
-    // Toolbar strip: star SVG, folder + chevron-down SVG, + Folder plus SVG
+    // Toolbar strip: pencil rename SVG (no star), folder + chevron-down SVG, + Folder plus SVG
     const strip = overlayRoot.getElementById('toolbar-strip');
-    assert.ok(strip.querySelector('.bt-icon-star'), 'Pinned toolbar pill must render star SVG');
+    assert.ok(strip.querySelector('[data-action="rename-toolbar-item"]').querySelector('.bt-icon-edit'), 'Toolbar pill must render edit pencil SVG');
+    assert.equal(Boolean(strip.querySelector('.bt-icon-star')), false, 'Toolbar strip pills must not render star icons');
     assert.ok(strip.querySelector('.bt-icon-folder'), 'Folder pill must render folder SVG');
     assert.ok(strip.querySelector('.bt-icon-chevron-down'), 'Folder pill must render chevron-down SVG');
     assert.ok(strip.querySelector('[data-action="add-folder"]').querySelector('.bt-icon-plus'));
 
-    // Folder drawer: unplace close SVG & pin star SVG
+    // Folder drawer: folder rename pencil SVG, chip rename pencil SVG, unplace close SVG (no stars)
     const drawer = overlayRoot.getElementById('folder-drawer');
+    assert.ok(drawer.querySelector('[data-action="rename-folder"]').querySelector('.bt-icon-edit'));
+    assert.ok(drawer.querySelector('[data-action="rename-folder-item"]').querySelector('.bt-icon-edit'));
     assert.ok(drawer.querySelector('[data-action="remove-from-folder"]').querySelector('.bt-icon-close'));
-    assert.ok(drawer.querySelector('[data-action="pin-toolbar"]').querySelector('.bt-icon-star'));
+    assert.equal(Boolean(drawer.querySelector('.bt-icon-star')), false, 'Folder drawer chips must not render star icons');
 
     // Library cards: grip SVG, star SVG (.bt-star-path), warning SVG on removed card
     const grid = overlayRoot.getElementById('library-grid');
@@ -4602,6 +4605,45 @@ test('Opening a pack script ⓘ popover keeps #pack-info-popover hidden (no empt
     overlayRoot.querySelector('[data-pack-info="chaban-bookmarklets"]').click();
     assert.equal(packPop.classList.contains('hidden'), false);
     assert.match(packPop.textContent, /ID:\s*chaban-bookmarklets/);
+
+    ui.destroy();
+});
+
+test('Toolbar pills, Folder title, and Folder chips use pencil icons to rename without stars and updated helper text', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({ url: 'https://musicbrainz.org/release/123/edit' }),
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+
+    // Manager header subtitle has no legacy Unicode emoji glyphs
+    const mgrHeader = overlayRoot.getElementById('manager-backdrop').querySelector('.bt-modal-header');
+    assert.equal(/[📁★×]/.test(mgrHeader.textContent), false, 'Manager header subtitle must not contain legacy Unicode glyphs');
+
+    // Clicking pencil on Toolbar pill opens inline label editor
+    const strip = overlayRoot.getElementById('toolbar-strip');
+    assert.equal(Boolean(strip.querySelector('.bt-star-btn')), false);
+    strip.querySelector('[data-action="rename-toolbar-item"]').click();
+    assert.ok(strip.querySelector('.bt-inline-edit-input'), 'Clicking toolbar pill pencil must open inline rename input');
+    strip.querySelector('.bt-inline-edit-input').dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
+
+    // Folder drawer: help text is "Double-click chip to rename", clicking folder rename pencil opens input
+    const drawer = overlayRoot.getElementById('folder-drawer');
+    assert.equal(drawer.textContent.includes('Double-click chip to rename'), true);
+    assert.equal(drawer.textContent.includes('Double-click title'), false);
+    assert.equal(Boolean(drawer.querySelector('.bt-star-btn')), false);
+
+    drawer.querySelector('[data-action="rename-folder"]').click();
+    assert.ok(drawer.querySelector('.bt-inline-edit-input'), 'Clicking folder rename pencil must open inline folder rename input');
+    drawer.querySelector('.bt-inline-edit-input').dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
+
+    // Clicking pencil on Folder chip opens inline chip rename input
+    drawer.querySelector('[data-action="rename-folder-item"]').click();
+    assert.ok(drawer.querySelector('.bt-inline-edit-input'), 'Clicking folder chip pencil must open inline chip rename input');
 
     ui.destroy();
 });
