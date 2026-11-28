@@ -960,3 +960,77 @@ test('SEARCH_NAMESPACES, parseSearchQuery, stripSearchPrefix, matchesScriptSearc
     assert.equal(Core.matchesScriptSearch(unplacedScript, Core.parseSearchQuery('unplaced:', 'manager'), ctx), true);
     assert.equal(Core.matchesScriptSearch(localScript, Core.parseSearchQuery('unplaced:', 'manager'), ctx), false);
 });
+
+test('buildExportEnvelope, parseAndValidateImport, and normalizeSettings cover settings and strip unknown keys', () => {
+    // normalizeSettings must strip unknown/stale keys instead of forwarding them
+    const cleaned = Core.normalizeSettings({
+        hotkey: 'Ctrl+Shift+B',
+        dockDefaultPosition: 'top-right',
+        dockSiteVisibility: { 'https://musicbrainz.org': 'hidden' },
+        unknownStaleKey: 'should-be-stripped',
+        legacyJunk: 123,
+    });
+    assert.equal(cleaned.hotkey, 'Ctrl+Shift+B');
+    assert.equal(cleaned.dockDefaultPosition, 'top-right');
+    assert.deepEqual(cleaned.dockSiteVisibility, { 'https://musicbrainz.org': 'hidden' });
+    assert.equal('unknownStaleKey' in cleaned, false, 'normalizeSettings must strip unknown keys');
+    assert.equal('legacyJunk' in cleaned, false, 'normalizeSettings must strip stale keys');
+
+    // buildExportEnvelope includes normalized settings when passed
+    const localScripts = {
+        'local:demo': {
+            id: 'local:demo',
+            source: 'local',
+            name: 'Demo Script',
+            label: 'Demo',
+            description: 'Desc',
+            match: ['*://*.musicbrainz.org/*'],
+            code: 'void 0;',
+        },
+    };
+    const layout = [{ type: 'script', scriptId: 'local:demo' }];
+    const envelopeWithSettings = Core.buildExportEnvelope(localScripts, layout, {
+        hotkey: 'Ctrl+K',
+        dockOrientation: 'vertical',
+        folderHoverOpen: true,
+        dockSitePositions: { 'https://musicbrainz.org': 'top-left' },
+        staleExtra: true,
+    });
+    assert.ok(envelopeWithSettings.settings, 'Export envelope must include settings when provided');
+    assert.equal(envelopeWithSettings.settings.hotkey, 'Ctrl+K');
+    assert.equal(envelopeWithSettings.settings.dockOrientation, 'vertical');
+    assert.equal(envelopeWithSettings.settings.folderHoverOpen, true);
+    assert.deepEqual(envelopeWithSettings.settings.dockSitePositions, {
+        'https://musicbrainz.org': 'top-left',
+    });
+    assert.equal('staleExtra' in envelopeWithSettings.settings, false);
+
+    // parseAndValidateImport returns normalized settings when present
+    const parsedWithSettings = Core.parseAndValidateImport(JSON.stringify(envelopeWithSettings));
+    assert.ok(parsedWithSettings.settings);
+    assert.equal(parsedWithSettings.settings.hotkey, 'Ctrl+K');
+    assert.equal(parsedWithSettings.settings.dockOrientation, 'vertical');
+    assert.equal(parsedWithSettings.settings.folderHoverOpen, true);
+
+    // Legacy v1 envelope without settings remains valid and leaves settings undefined
+    const legacyEnvelope = Core.buildExportEnvelope(localScripts, layout);
+    assert.equal('settings' in legacyEnvelope, false);
+    const parsedLegacy = Core.parseAndValidateImport(JSON.stringify(legacyEnvelope));
+    assert.equal(parsedLegacy.settings, undefined);
+
+    // Non-object settings in import payload is rejected
+    assert.throws(
+        () =>
+            Core.parseAndValidateImport(
+                JSON.stringify({ ...legacyEnvelope, settings: ['invalid'] })
+            ),
+        /settings/i
+    );
+    assert.throws(
+        () =>
+            Core.parseAndValidateImport(
+                JSON.stringify({ ...legacyEnvelope, settings: 'bad' })
+            ),
+        /settings/i
+    );
+});

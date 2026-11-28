@@ -4787,6 +4787,132 @@ test('Command Palette tooltips only appear for truncated titles, descriptions, a
     ui.destroy();
 });
 
+test('Export/Import round-trips settings, Local Script Editor supports short label, and mobile drag/hint fixes apply', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/abc');
+    const sample = createSampleState({
+        url: 'https://musicbrainz.org/release/abc',
+        settings: {
+            hotkey: 'Ctrl+Shift+K',
+            dockDefaultPosition: 'top-right',
+            dockOrientation: 'vertical',
+            folderHoverOpen: true,
+            dockSiteVisibility: { 'https://example.org': 'hidden' },
+        },
+    });
+    const emitted = [];
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: sample,
+        callbacks: {
+            onStateChange(partial) {
+                emitted.push(partial);
+            },
+        },
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+
+    // 1. Export modal includes settings in JSON backup
+    overlayRoot.getElementById('btn-export-open').click();
+    const exported = JSON.parse(overlayRoot.getElementById('export-preview').value);
+    assert.ok(exported.settings, 'Export JSON must include settings');
+    assert.equal(exported.settings.hotkey, 'Ctrl+Shift+K');
+    assert.equal(exported.settings.dockDefaultPosition, 'top-right');
+    assert.equal(exported.settings.folderHoverOpen, true);
+    assert.deepEqual(exported.settings.dockSiteVisibility, { 'https://example.org': 'hidden' });
+    overlayRoot.getElementById('export-close').click();
+
+    // 2. Import modal applies settings when present
+    const modifiedImport = {
+        ...exported,
+        settings: {
+            ...exported.settings,
+            hotkey: 'Alt+M',
+            keepFolderOpenAfterRun: true,
+        },
+    };
+    overlayRoot.getElementById('btn-import-open').click();
+    overlayRoot.getElementById('import-text').value = JSON.stringify(modifiedImport);
+    overlayRoot.getElementById('import-apply').click();
+    const importChange = emitted.at(-1);
+    assert.ok(importChange && importChange.settings, 'Import with settings must emit settings change');
+    assert.equal(importChange.settings.hotkey, 'Alt+M');
+    assert.equal(importChange.settings.keepFolderOpenAfterRun, true);
+
+    // Legacy v1 import without settings must NOT overwrite current settings
+    const legacyImport = { version: 1, scripts: exported.scripts, layout: exported.layout };
+    overlayRoot.getElementById('btn-import-open').click();
+    overlayRoot.getElementById('import-text').value = JSON.stringify(legacyImport);
+    overlayRoot.getElementById('import-apply').click();
+    const legacyChange = emitted.at(-1);
+    assert.equal('settings' in legacyChange, false, 'Legacy import without settings must keep current settings');
+
+    // 3. Local Script Editor modal has optional #ed-label (Short label) field
+    overlayRoot.getElementById('btn-new-local').click();
+    const edLabel = overlayRoot.getElementById('ed-label');
+    assert.ok(edLabel, 'Expected optional #ed-label input in Local Script editor');
+    overlayRoot.getElementById('ed-name').value = 'Copy Current Release MBID';
+    edLabel.value = 'Copy MBID';
+    overlayRoot.getElementById('ed-match').value = '*://*.musicbrainz.org/*';
+    overlayRoot.getElementById('ed-code').value = 'console.log("mbid");';
+    overlayRoot.getElementById('editor-form').dispatchEvent({ type: 'submit', bubbles: true, cancelable: true });
+
+    const createdLocal = Object.values(emitted.at(-1).localScripts).find(
+        (s) => s.name === 'Copy Current Release MBID'
+    );
+    assert.ok(createdLocal, 'Expected created local script');
+    assert.equal(createdLocal.label, 'Copy MBID', 'Local script must save optional short label');
+
+    // Re-opening editor prefills #ed-label, and clearing it removes label
+    const editBtn = overlayRoot
+        .querySelector(`[data-library-card="${createdLocal.id}"]`)
+        .querySelector('[data-action="edit-local"]');
+    editBtn.click();
+    assert.equal(overlayRoot.getElementById('ed-label').value, 'Copy MBID');
+    overlayRoot.getElementById('ed-label').value = '   ';
+    overlayRoot.getElementById('editor-form').dispatchEvent({ type: 'submit', bubbles: true, cancelable: true });
+    const updatedLocal = emitted.at(-1).localScripts[createdLocal.id];
+    assert.equal('label' in updatedLocal, false, 'Clearing #ed-label must delete label property');
+
+    // 4. Mobile touch-drag prevents native touchmove scroll & CSS prevents truncation/overscroll
+    const grip = overlayRoot
+        .querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]')
+        .querySelector('.bt-grip');
+    assert.ok(grip);
+    grip.onpointerdown({
+        pointerType: 'touch',
+        pointerId: 7,
+        button: 0,
+        clientX: 30,
+        clientY: 400,
+    });
+    let touchMovePrevented = false;
+    doc.dispatchEvent({
+        type: 'touchmove',
+        cancelable: true,
+        preventDefault() {
+            touchMovePrevented = true;
+        },
+    });
+    assert.equal(touchMovePrevented, true, 'Active touch drag must call preventDefault() on touchmove to block scroll');
+    doc.dispatchEvent({ type: 'pointerup', pointerId: 7, clientX: 30, clientY: 400 });
+
+    const overlayCss =
+        overlayRoot.adoptedStyleSheets?.[0]?.cssText ||
+        overlayRoot.querySelector('style')?.textContent ||
+        '';
+    assert.match(overlayCss, /overscroll-behavior:\s*contain/, 'Manager scroll containers must set overscroll-behavior: contain');
+    assert.match(
+        overlayCss,
+        /@media\s*\(max-width:\s*600px\)[\s\S]*#drag-hint\s*\{[^}]*white-space:\s*normal;/,
+        'Mobile #drag-hint must wrap cleanly instead of truncating with ellipsis'
+    );
+
+    ui.destroy();
+});
+
 
 
 
