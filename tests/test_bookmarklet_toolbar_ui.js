@@ -4306,6 +4306,18 @@ test('Command Palette shares unified search namespaces, renders drift-free ? hel
     assert.equal(overlayRoot.getElementById('mgr-search-help-popover').classList.contains('hidden'), true);
     assert.equal(mgrBackdrop.classList.contains('hidden'), false);
 
+    // Palette backdrop click and interior click dismiss ? help popover without leaking openInfoId
+    ui.openPalette();
+    overlayRoot.getElementById('palette-search-help').click();
+    assert.equal(overlayRoot.getElementById('palette-search-help-popover').classList.contains('hidden'), false);
+    overlayRoot.getElementById('palette-backdrop').dispatchEvent({ type: 'click', target: overlayRoot.getElementById('palette-search') });
+    assert.equal(overlayRoot.getElementById('palette-search-help-popover').classList.contains('hidden'), true);
+    assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), false);
+    overlayRoot.getElementById('palette-search-help').click();
+    overlayRoot.getElementById('palette-backdrop').click();
+    assert.equal(overlayRoot.getElementById('palette-backdrop').classList.contains('hidden'), true);
+    assert.equal(overlayRoot.getElementById('palette-search-help-popover').classList.contains('hidden'), true);
+
     ui.destroy();
 });
 
@@ -4349,16 +4361,27 @@ test('Manager Option A read-only pack code viewer supports Copy code, Duplicate 
     const localPop = overlayRoot.querySelector('[data-library-card="local:tracklist"]').querySelector('.bt-popover');
     assert.equal(localPop.querySelectorAll('button').some((b) => /View code/i.test(b.textContent)), false);
 
-    // Pack script ⓘ popover has </> View code and Duplicate as Local
+    // Pack script ⓘ popover has </> View code, Duplicate as Local, ID, and Label
     const packCard = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]');
     packCard.querySelector('[data-action="script-info"]').click();
     const packPop = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]').querySelector('.bt-popover');
+    assert.match(packPop.textContent, /ID:\s*pack:chaban-bookmarklets\/approve_all/);
+    assert.match(packPop.textContent, /Label:\s*Approve All/);
     const viewCodeBtn = packPop.querySelectorAll('button').find((b) => /View code/i.test(b.textContent));
     assert.ok(viewCodeBtn, 'Expected </> View code button inside pack script ⓘ popover');
     assert.ok(packPop.querySelectorAll('button').find((b) => /Duplicate as Local/i.test(b.textContent)));
 
+    // Pack header ⓘ popover displays pack ID
+    overlayRoot.querySelector('[data-pack-info="chaban-bookmarklets"]').click();
+    assert.match(overlayRoot.getElementById('pack-info-popover').textContent, /ID:\s*chaban-bookmarklets/);
+
+    // Re-open pack script ⓘ popover to click </> View code
+    overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]').querySelector('[data-action="script-info"]').click();
+    const packPop2 = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]').querySelector('.bt-popover');
+    const viewCodeBtn2 = packPop2.querySelectorAll('button').find((b) => /View code/i.test(b.textContent));
+
     // Clicking </> View code opens read-only modal with no Read-only (Pack) header pill
-    viewCodeBtn.click();
+    viewCodeBtn2.click();
     assert.equal(editorBackdrop.classList.contains('hidden'), false);
     assert.equal(overlayRoot.getElementById('editor-title').textContent, 'Approve all edits');
     assert.equal(edName.readOnly, true);

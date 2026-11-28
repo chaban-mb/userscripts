@@ -861,7 +861,13 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
         assert.equal(afterPinMetrics.hoverExpandedState.ariaExpanded, 'true');
         assert.equal(afterPinMetrics.hoverExpandedState.actionBtns.length, 2);
 
-        // Verify Manager Overhaul UX (sticky section headers, pack ⓘ popover, ? search help + Escape, Option A read-only code viewer)
+        // Verify Manager Overhaul UX at desktop 1280x900 (sticky section headers stay below .bt-sticky-section on scroll, pack ⓘ popover, ? search help + Escape, Option A read-only code viewer)
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+            width: 1280,
+            height: 900,
+            deviceScaleFactor: 1,
+            mobile: false,
+        });
         const managerOverhaulCheck = await evaluate(`(async () => {
             const sr = document.getElementById('userjs-bt-overlay-host').shadowRoot;
             const searchInput = sr.getElementById('mgr-search');
@@ -869,8 +875,16 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
             searchInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
             await new Promise((r) => setTimeout(r, 20));
 
+            const libSection = sr.querySelector('.bt-library-section');
+            const stickySection = sr.querySelector('.bt-sticky-section');
+            libSection.scrollTop = 240;
+            await new Promise((r) => setTimeout(r, 20));
             const groupHdr = sr.querySelector('#library-grid .bt-group-hdr');
             const stickyPos = groupHdr ? getComputedStyle(groupHdr).position : null;
+            const hdrTopAfterScroll = groupHdr ? groupHdr.getBoundingClientRect().top : -1;
+            const stickyBottomAfterScroll = stickySection ? stickySection.getBoundingClientRect().bottom : 9999;
+            libSection.scrollTop = 0;
+            await new Promise((r) => setTimeout(r, 15));
 
             const packInfoBtn = sr.querySelector('[data-pack-info]');
             packInfoBtn?.click();
@@ -921,6 +935,8 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
 
             return {
                 stickyPos,
+                hdrTopAfterScroll,
+                stickyBottomAfterScroll,
                 packPopVisible,
                 packPopHasAuthor: /chaban/i.test(packPopText),
                 helpPopVisible,
@@ -930,7 +946,12 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
                 dupState,
             };
         })()`);
+        await cdp.send('Emulation.clearDeviceMetricsOverride');
         assert.equal(managerOverhaulCheck.stickyPos, 'sticky', 'Library section headers must use position: sticky');
+        assert.ok(
+            managerOverhaulCheck.hdrTopAfterScroll >= managerOverhaulCheck.stickyBottomAfterScroll - 1,
+            `Sticky .bt-group-hdr (top=${managerOverhaulCheck.hdrTopAfterScroll}) must never overlap .bt-sticky-section (bottom=${managerOverhaulCheck.stickyBottomAfterScroll}) on desktop scroll`
+        );
         assert.equal(managerOverhaulCheck.packPopVisible, true);
         assert.equal(managerOverhaulCheck.packPopHasAuthor, true);
         assert.equal(managerOverhaulCheck.helpPopVisible, true);
@@ -2085,13 +2106,18 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
             const mgrSearch = sr.getElementById('mgr-search');
             mgrSearch.value = '';
             mgrSearch.dispatchEvent(new Event('input', { bubbles: true }));
-            // Verify touch tap on #mgr-chips does not focus #mgr-search (mobile keyboard guard)
-            const firstChip = sr.querySelector('#mgr-chips .bt-chip');
-            if (firstChip) {
-                firstChip.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
-                firstChip.click();
+            // Verify touch tap on #mgr-chips sets prefix and does not focus #mgr-search (mobile keyboard guard)
+            const pinnedChip = sr.querySelector('#mgr-chips [data-mgr-chip="pinned"]');
+            if (!pinnedChip) {
+                throw new Error('Missing [data-mgr-chip="pinned"] inside #mgr-chips');
             }
+            pinnedChip.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+            pinnedChip.click();
+            const chipTouchQuery = mgrSearch.value;
             const chipTouchFocusedSearch = sr.activeElement === mgrSearch;
+            const allChip = sr.querySelector('#mgr-chips [data-mgr-chip="all"]');
+            allChip.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+            allChip.click();
             const onlySiteBtn = sr.getElementById('mgr-only-site');
             if (onlySiteBtn.getAttribute('aria-pressed') !== 'true') {
                 onlySiteBtn.click();
@@ -2184,9 +2210,11 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
                 inlineSubitemCount,
                 dropdownClosedAfterRun,
                 ranRecorded,
+                chipTouchQuery,
                 chipTouchFocusedSearch,
             };
         })()`);
+        assert.equal(mobileOverflowCheck.chipTouchQuery, 'pinned:', 'Touch tap on Pinned chip must set mgr-search to pinned:');
         assert.equal(mobileOverflowCheck.chipTouchFocusedSearch, false, 'Touch tap on #mgr-chips must not focus #mgr-search on mobile');
         assert.equal(mobileOverflowCheck.moreText, 'More »', '412px mobile dock with 8+ items must render More » overflow');
         assert.ok(mobileOverflowCheck.barRect.left >= 0 && mobileOverflowCheck.barRect.right <= 412);
