@@ -908,14 +908,23 @@ test('Manager supports Editor modal prefill/validation, In-UI Delete Confirmatio
     ui.openManager();
     const overlayRoot = ui.getOverlayShadowRoot();
 
-    // 1. Single pack displays "Pack v2026.11.19"
-    assert.equal(overlayRoot.getElementById('pack-badge-label').textContent, 'Pack v2026.11.19');
+    // 1. Single pack displays its name & version in the grouped section header
+    const packHdr = overlayRoot.querySelector('[data-pack-section="chaban-bookmarklets"]');
+    assert.ok(packHdr, 'Expected grouped pack section header for chaban-bookmarklets');
+    assert.match(packHdr.textContent, /MusicBrainz Bookmarklets/);
+    assert.match(packHdr.textContent, /v2026\.11\.19/);
 
-    // 2. Convert orphaned pack script to local script
+    // 2. Convert orphaned pack script to local script via its ⓘ popover
     const oldCard = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/old_removed"]');
     assert.ok(oldCard);
-    const convertBtn = oldCard.querySelectorAll('button').find((b) => b.textContent === 'Convert');
-    assert.ok(convertBtn);
+    const oldInfoBtn = oldCard.querySelector('[data-action="script-info"]');
+    assert.ok(oldInfoBtn, 'Expected script-info trigger on orphaned pack card');
+    oldInfoBtn.click();
+    const convertBtn = overlayRoot
+        .querySelector('[data-library-card="pack:chaban-bookmarklets/old_removed"]')
+        .querySelectorAll('button')
+        .find((b) => /Convert to Local/i.test(b.textContent));
+    assert.ok(convertBtn, 'Expected Convert to Local button inside orphaned script info popover');
     convertBtn.click();
     assert.ok(overlayRoot.querySelector('[data-library-card="local:old_removed"]'));
 
@@ -1100,7 +1109,7 @@ test('UI avoids innerHTML so strict TrustedHTML sites (e.g. YouTube) work cleanl
     infoBtn.click();
     const popover = overlayRoot.querySelectorAll('.bt-library-card')[0].querySelector('.bt-popover');
     assert.ok(popover);
-    assert.ok(popover.textContent.includes('*://*.musicbrainz.org/*'));
+    assert.ok(popover.textContent.includes('*://*.youtube.com/*'));
 
     ui.destroy();
 });
@@ -1112,7 +1121,7 @@ test('Library search matches local/pack sources, cards use ellipsis/hover expans
         path.join(__dirname, '..', 'lib', 'BookmarkletToolbarUI.js'),
         'utf8'
     );
-    assert.match(uiSource, /\.bt-library-grid\s*\{[^}]*align-items:\s*start;/s);
+    assert.match(uiSource, /\.bt-group-grid\s*\{[^}]*align-items:\s*start;/s);
     assert.doesNotMatch(
         uiSource,
         /\.bt-library-card:hover\s+\.bt-card-title[\s\S]*?white-space:\s*normal;/
@@ -2928,7 +2937,7 @@ test('positionPopoverInViewport resets maxHeight and runs after all library card
     const overlayRoot = ui.getOverlayShadowRoot();
     const managerBody = overlayRoot.querySelector('.bt-manager-body');
     const libraryGrid = overlayRoot.getElementById('library-grid');
-    const expectedCards = libraryGrid.children.length;
+    const expectedCards = libraryGrid.querySelectorAll('.bt-library-card').length;
     assert.equal(expectedCards, 4);
 
     // Model real browser behavior where emptying #library-grid clamps scrollTop back to 0
@@ -2948,7 +2957,7 @@ test('positionPopoverInViewport resets maxHeight and runs after all library card
         .find((b) => b.textContent === 'ⓘ');
     assert.ok(firstInfoBtn);
     firstInfoBtn.getBoundingClientRect = () => {
-        gridLenAtMeasure = libraryGrid.children.length;
+        gridLenAtMeasure = libraryGrid.querySelectorAll('.bt-library-card').length;
         scrollTopAtMeasure = managerBody.scrollTop;
         return { top: 460, bottom: 480, left: 200, right: 220, width: 20, height: 20 };
     };
@@ -3527,12 +3536,13 @@ test('Standalone Settings modal, streamlined Manager header, portrait sticky dis
     assert.equal(overlayRoot.querySelector('[data-folder-item="pack:chaban-bookmarklets/mb_match"]').classList.contains('bt-pill-dimmed'), false);
     assert.equal(overlayRoot.querySelector('[data-folder-item="pack:chaban-bookmarklets/yt_nomatch"]').classList.contains('bt-pill-dimmed'), true);
 
-    // Library cards NOT dimmed and show full pack name + title tooltip even with 1 pack installed (#5)
+    // Library cards NOT dimmed, omit repetitive pack badges, and show pack name in section header
     const libCardYt = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/yt_nomatch"]');
     assert.equal(libCardYt.classList.contains('bt-pill-dimmed'), false);
-    const libBadge = libCardYt.querySelector('.bt-badge');
-    assert.equal(libBadge.textContent, 'Chaban Extraordinarily Long Pack Name');
-    assert.equal(libBadge.title, 'Chaban Extraordinarily Long Pack Name');
+    assert.equal(Boolean(libCardYt.querySelector('.bt-badge')), false);
+    const packSectionHdr = overlayRoot.querySelector('[data-pack-section="chaban-bookmarklets"]');
+    assert.ok(packSectionHdr);
+    assert.match(packSectionHdr.textContent, /Chaban Extraordinarily Long Pack Name/);
 
     // Non-HTTP(S) disables per-site dock button cleanly in Settings (Review Focus #3)
     ui.update({ url: 'about:blank' });
@@ -4099,6 +4109,122 @@ test('Command Palette Option B layout CSS, taller height, scope note, and remova
     ui.openSettings();
     assert.equal(Boolean(overlayRoot.querySelector('[data-dock-expand-mode="hover"]')), false);
     assert.match(overlayRoot.getElementById('settings-backdrop').textContent, /remembered per site/i);
+
+    ui.destroy();
+});
+
+test('Manager renders sticky grouped sections with pack headers, orthogonal Matches this page pill, counter chips, uniform removed cards, and drift-free ? search help', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const Core = require('../lib/BookmarkletToolbarCore.js');
+    const uiSource = fs.readFileSync(path.join(__dirname, '..', 'lib', 'BookmarkletToolbarUI.js'), 'utf8');
+
+    assert.match(uiSource, /\.bt-group-hdr\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/s);
+    assert.match(uiSource, /\.bt-group-grid\s*\{[^}]*align-items:\s*start;/s);
+
+    const sample = createSampleState({ url: 'https://musicbrainz.org/release/123/edit' });
+    sample.packs['chaban-bookmarklets'].author = 'chaban';
+    sample.localScripts['local:alpha_tool'] = {
+        id: 'local:alpha_tool',
+        source: 'local',
+        name: 'Alpha Local Tool',
+        description: 'Spotify helper',
+        match: ['*://open.spotify.com/*'],
+        code: 'void 0;',
+    };
+
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: sample,
+        callbacks: {},
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const mgrSearch = overlayRoot.getElementById('mgr-search');
+    const mgrChips = overlayRoot.getElementById('mgr-chips');
+    const mgrOnlySite = overlayRoot.getElementById('mgr-only-site');
+    const helpBtn = overlayRoot.getElementById('mgr-search-help');
+    const libGrid = overlayRoot.getElementById('library-grid');
+
+    let focusCount = 0;
+    const origFocus = mgrSearch.focus.bind(mgrSearch);
+    mgrSearch.focus = (...args) => {
+        focusCount += 1;
+        return origFocus(...args);
+    };
+
+    // 1. Section order: Local Scripts first, then packs alphabetically; scripts sorted alphabetically inside each section
+    const sections = libGrid.querySelectorAll('.bt-lib-group');
+    assert.equal(sections.length, 2);
+    assert.match(sections[0].querySelector('.bt-group-hdr').textContent, /Local Scripts/);
+    assert.match(sections[1].querySelector('.bt-group-hdr').textContent, /MusicBrainz Bookmarklets/);
+    assert.match(sections[1].querySelector('.bt-group-hdr').textContent, /v2026\.11\.19 · by chaban/);
+
+    const localNames = sections[0].querySelectorAll('.bt-card-title').map((el) => el.textContent);
+    assert.deepEqual(localNames, ['Alpha Local Tool', 'Move to Tracklist']);
+    const packNames = sections[1].querySelectorAll('.bt-card-title').map((el) => el.textContent);
+    assert.deepEqual(packNames, ['Approve all edits', 'Convert to pseudo-release', 'Legacy Helper']);
+
+    // Pack header ⓘ opens pack details popover
+    const packInfoBtn = sections[1].querySelector('[data-pack-info="chaban-bookmarklets"]');
+    assert.ok(packInfoBtn);
+    packInfoBtn.click();
+    const packPop = overlayRoot.querySelector('.bt-pack-popover');
+    assert.ok(packPop && !packPop.classList.contains('hidden'));
+    assert.match(packPop.textContent, /chaban/);
+
+    // 2. Uniform single-row cards: no per-card pack badges, removed card has ⚠ + 🗑 without inline Convert button
+    const approveCard = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]');
+    assert.equal(Boolean(approveCard.querySelector('.bt-badge')), false);
+    const removedCard = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/old_removed"]');
+    assert.equal(removedCard.classList.contains('bt-library-card-removed'), true);
+    assert.equal(removedCard.querySelectorAll('button').some((b) => b.textContent === 'Convert'), false);
+    assert.equal(removedCard.querySelectorAll('button').some((b) => b.textContent === '🗑'), true);
+
+    // 3. Orthogonal Matches this page toggle pill updates chip counts live
+    assert.equal(mgrOnlySite.getAttribute('aria-pressed'), 'false');
+    assert.match(mgrOnlySite.textContent, /Matches this page/);
+    assert.equal(mgrChips.querySelector('[data-mgr-chip="all"]').textContent, 'All (5)');
+    assert.equal(mgrChips.querySelector('[data-mgr-chip="local"]').textContent, 'Local (2)');
+
+    mgrOnlySite.click();
+    assert.equal(mgrOnlySite.getAttribute('aria-pressed'), 'true');
+    assert.equal(mgrChips.querySelector('[data-mgr-chip="all"]').textContent, 'All (4)');
+    assert.equal(mgrChips.querySelector('[data-mgr-chip="local"]').textContent, 'Local (1)');
+    mgrOnlySite.click();
+
+    // 4. Touch guard on chips vs desktop mouse click focus
+    const beforeTouch = focusCount;
+    mgrChips.dispatchEvent({ type: 'pointerdown', pointerType: 'touch', bubbles: true });
+    mgrChips.querySelector('[data-mgr-chip="local"]').click();
+    assert.equal(mgrSearch.value, 'local:');
+    assert.equal(focusCount, beforeTouch);
+
+    mgrChips.dispatchEvent({ type: 'pointerdown', pointerType: 'mouse', bubbles: true });
+    mgrChips.querySelector('[data-mgr-chip="all"]').click();
+    assert.equal(mgrSearch.value, '');
+    assert.equal(focusCount, beforeTouch + 1);
+
+    // 5. Drift-free ? search help popover lists every Core manager namespace and inserts example on click
+    assert.ok(helpBtn);
+    helpBtn.click();
+    const helpPop = overlayRoot.querySelector('.bt-search-help-popover');
+    assert.ok(helpPop && !helpPop.classList.contains('hidden'));
+    for (const ns of Core.getSearchNamespaces('manager')) {
+        assert.equal(
+            helpPop.textContent.includes(ns.prefix),
+            true,
+            `Expected manager ? help popover to document ${ns.prefix}`
+        );
+    }
+    const authorExampleBtn = helpPop.querySelector('[data-help-example="author:chaban"]');
+    assert.ok(authorExampleBtn);
+    authorExampleBtn.click();
+    assert.equal(mgrSearch.value, 'author:chaban');
+    assert.equal(libGrid.querySelectorAll('.bt-library-card').length, 3);
 
     ui.destroy();
 });
