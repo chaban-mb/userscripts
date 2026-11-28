@@ -861,6 +861,91 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
         assert.equal(afterPinMetrics.hoverExpandedState.ariaExpanded, 'true');
         assert.equal(afterPinMetrics.hoverExpandedState.actionBtns.length, 2);
 
+        // Verify Manager Overhaul UX (sticky section headers, pack ⓘ popover, ? search help + Escape, Option A read-only code viewer)
+        const managerOverhaulCheck = await evaluate(`(async () => {
+            const sr = document.getElementById('userjs-bt-overlay-host').shadowRoot;
+            const searchInput = sr.getElementById('mgr-search');
+            searchInput.value = '';
+            searchInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            await new Promise((r) => setTimeout(r, 20));
+
+            const groupHdr = sr.querySelector('#library-grid .bt-group-hdr');
+            const stickyPos = groupHdr ? getComputedStyle(groupHdr).position : null;
+
+            const packInfoBtn = sr.querySelector('[data-pack-info]');
+            packInfoBtn?.click();
+            await new Promise((r) => setTimeout(r, 15));
+            const packPop = sr.getElementById('pack-info-popover');
+            const packPopVisible = Boolean(packPop && !packPop.classList.contains('hidden'));
+            const packPopText = packPop ? packPop.textContent : '';
+
+            sr.getElementById('mgr-search-help')?.click();
+            await new Promise((r) => setTimeout(r, 15));
+            const helpPop = sr.getElementById('mgr-search-help-popover');
+            const helpPopVisible = Boolean(helpPop && !helpPop.classList.contains('hidden'));
+            sr.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }));
+            await new Promise((r) => setTimeout(r, 15));
+            const helpPopClosedByEsc = Boolean(helpPop && helpPop.classList.contains('hidden'));
+            const managerStillOpenAfterEsc = !sr.getElementById('manager-backdrop').classList.contains('hidden');
+
+            // Option A read-only pack code viewer + Duplicate as Local
+            const approveCard = sr.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all_edits"]');
+            approveCard?.querySelector('[data-action="script-info"]')?.click();
+            await new Promise((r) => setTimeout(r, 15));
+            const viewCodeBtn = [...sr.querySelectorAll('[data-library-card="pack:chaban-bookmarklets/approve_all_edits"] .bt-popover button')]
+                .find((b) => /View code/i.test(b.textContent));
+            viewCodeBtn?.click();
+            await new Promise((r) => setTimeout(r, 15));
+            const edBackdrop = sr.getElementById('editor-backdrop');
+            const edName = sr.getElementById('ed-name');
+            const edSave = sr.getElementById('ed-save');
+            const edCopy = sr.getElementById('ed-copy-code');
+            const edDup = sr.getElementById('ed-duplicate-local');
+            const roState = {
+                open: !edBackdrop.classList.contains('hidden'),
+                readOnly: edName.readOnly,
+                saveHidden: edSave.classList.contains('hidden'),
+                copyVisible: !edCopy.classList.contains('hidden'),
+                dupLabel: edDup.textContent.trim(),
+            };
+            edDup.click();
+            await new Promise((r) => setTimeout(r, 15));
+            const dupState = {
+                open: !edBackdrop.classList.contains('hidden'),
+                readOnly: edName.readOnly,
+                nameValue: edName.value,
+                saveVisible: !edSave.classList.contains('hidden'),
+            };
+            sr.getElementById('editor-close').click();
+            await new Promise((r) => setTimeout(r, 15));
+
+            return {
+                stickyPos,
+                packPopVisible,
+                packPopHasAuthor: /chaban/i.test(packPopText),
+                helpPopVisible,
+                helpPopClosedByEsc,
+                managerStillOpenAfterEsc,
+                roState,
+                dupState,
+            };
+        })()`);
+        assert.equal(managerOverhaulCheck.stickyPos, 'sticky', 'Library section headers must use position: sticky');
+        assert.equal(managerOverhaulCheck.packPopVisible, true);
+        assert.equal(managerOverhaulCheck.packPopHasAuthor, true);
+        assert.equal(managerOverhaulCheck.helpPopVisible, true);
+        assert.equal(managerOverhaulCheck.helpPopClosedByEsc, true, 'Escape must close ? search help popover');
+        assert.equal(managerOverhaulCheck.managerStillOpenAfterEsc, true, 'Escape closing popover must keep Manager open');
+        assert.equal(managerOverhaulCheck.roState.open, true);
+        assert.equal(managerOverhaulCheck.roState.readOnly, true);
+        assert.equal(managerOverhaulCheck.roState.saveHidden, true);
+        assert.equal(managerOverhaulCheck.roState.copyVisible, true);
+        assert.equal(managerOverhaulCheck.roState.dupLabel, 'Duplicate as Local');
+        assert.equal(managerOverhaulCheck.dupState.open, true);
+        assert.equal(managerOverhaulCheck.dupState.readOnly, false);
+        assert.match(managerOverhaulCheck.dupState.nameValue, /\(Copy\)$/);
+        assert.equal(managerOverhaulCheck.dupState.saveVisible, true);
+
         // Verify real pointer hover bridge across the 6px gap at bottom-center in 'both' mode
         const hoverBridgeStart = await evaluate(`(async () => {
             const sr = document.getElementById('userjs-bt-overlay-host').shadowRoot;
@@ -1905,20 +1990,23 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
             const gripRect = grip.getBoundingClientRect().toJSON();
             const stripRect = sr.getElementById('toolbar-strip').getBoundingClientRect().toJSON();
 
+            const gripCenter = {
+                x: gripRect.left + gripRect.width / 2,
+                y: gripRect.top + gripRect.height / 2,
+            };
+            const stripTarget = {
+                x: Math.min(stripRect.right - 16, stripRect.left + stripRect.width * 0.75),
+                y: stripRect.top + stripRect.height / 2,
+            };
+
             return {
                 rect,
                 scrollW,
                 clientW,
                 docOverflow,
                 stickyPosition,
-                gripCenter: {
-                    x: gripRect.left + gripRect.width / 2,
-                    y: gripRect.top + gripRect.height / 2,
-                },
-                stripTarget: {
-                    x: Math.min(stripRect.right - 16, stripRect.left + stripRect.width * 0.75),
-                    y: stripRect.top + stripRect.height / 2,
-                },
+                gripCenter,
+                stripTarget,
             };
         })()`);
 
@@ -1947,13 +2035,13 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
                 (n) => n.scriptId
             );
             const pill = sr.querySelector('#toolbar-strip [data-toolbar-script="pack:chaban-bookmarklets/multi_tool"]');
-            const pillRect = (pill.querySelector('span') || pill).getBoundingClientRect().toJSON();
+            const pillRect = pill ? (pill.querySelector('span') || pill).getBoundingClientRect().toJSON() : null;
             const stickyRect = sr.querySelector('.bt-sticky-section').getBoundingClientRect().toJSON();
             const libRect = sr.querySelector('.bt-library-section').getBoundingClientRect().toJSON();
             return {
                 stripIds,
                 storedIds,
-                pillCenter: { x: pillRect.left + pillRect.width / 2, y: pillRect.top + pillRect.height / 2 },
+                pillCenter: pillRect ? { x: pillRect.left + pillRect.width / 2, y: pillRect.top + pillRect.height / 2 } : null,
                 libTarget: {
                     x: libRect.left + libRect.width / 2,
                     y: Math.min(libRect.bottom - 20, Math.max(stickyRect.bottom + 36, libRect.top + 80)),
@@ -1997,8 +2085,17 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
             const mgrSearch = sr.getElementById('mgr-search');
             mgrSearch.value = '';
             mgrSearch.dispatchEvent(new Event('input', { bubbles: true }));
-            sr.getElementById('mgr-only-site').checked = true;
-            sr.getElementById('mgr-only-site').dispatchEvent(new Event('change', { bubbles: true }));
+            // Verify touch tap on #mgr-chips does not focus #mgr-search (mobile keyboard guard)
+            const firstChip = sr.querySelector('#mgr-chips .bt-chip');
+            if (firstChip) {
+                firstChip.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+                firstChip.click();
+            }
+            const chipTouchFocusedSearch = sr.activeElement === mgrSearch;
+            const onlySiteBtn = sr.getElementById('mgr-only-site');
+            if (onlySiteBtn.getAttribute('aria-pressed') !== 'true') {
+                onlySiteBtn.click();
+            }
             await new Promise((r) => setTimeout(r, 20));
 
             // Pin 8 matching scripts (leaving add_to_merge_queue for folder inline test)
@@ -2087,8 +2184,10 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
                 inlineSubitemCount,
                 dropdownClosedAfterRun,
                 ranRecorded,
+                chipTouchFocusedSearch,
             };
         })()`);
+        assert.equal(mobileOverflowCheck.chipTouchFocusedSearch, false, 'Touch tap on #mgr-chips must not focus #mgr-search on mobile');
         assert.equal(mobileOverflowCheck.moreText, 'More »', '412px mobile dock with 8+ items must render More » overflow');
         assert.ok(mobileOverflowCheck.barRect.left >= 0 && mobileOverflowCheck.barRect.right <= 412);
         assert.equal(mobileOverflowCheck.hasDropdown, true);
