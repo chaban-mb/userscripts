@@ -4533,6 +4533,40 @@ test('Unified SVG icon system renders accessible createElementNS SVGs across Man
     ui.destroy();
 });
 
+test('Search syntax help popover avoids unnecessary scrollbars and bordered buttons share consistent hover outlines', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    win.innerWidth = 1280;
+    win.innerHeight = 900;
+    doc.documentElement.clientWidth = 1280;
+    doc.documentElement.clientHeight = 900;
+
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({ url: 'https://musicbrainz.org/release/123/edit' }),
+    });
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const helpBtn = overlayRoot.getElementById('mgr-search-help');
+    const helpPop = overlayRoot.getElementById('mgr-search-help-popover');
+    helpBtn.getBoundingClientRect = () => ({ top: 200, bottom: 228, left: 820, right: 848, width: 28, height: 28 });
+    helpPop.getBoundingClientRect = () => ({ width: 420, height: 260 });
+
+    UI.positionPopoverInViewport(helpPop, helpBtn, win, doc, { align: 'right' });
+    const maxH = Number.parseFloat(helpPop.style.maxHeight);
+    assert.ok(maxH >= 420, `Expected search-help popover maxHeight >= 420px on tall viewport to avoid scrollbars, got ${helpPop.style.maxHeight}`);
+
+    const overlayCss =
+        overlayRoot.adoptedStyleSheets?.[0]?.cssText ||
+        overlayRoot.querySelector('style')?.textContent ||
+        '';
+    assert.match(overlayCss, /\.bt-search-help-popover\s*\{[^}]*width:\s*420px;/s);
+    assert.match(overlayCss, /\.bt-close-btn:hover\s*\{[^}]*border-color:\s*var\(--bt-primary\);/s);
+    assert.match(overlayCss, /\.bt-action-btn:hover\s*\{[^}]*border-color:\s*var\(--bt-primary\);/s);
+
+    ui.destroy();
+});
+
 
 
 
