@@ -814,3 +814,149 @@ test('DOCK_SNAP_ZONES, DOCK_EXPAND_MODES, getSiteOrigin, normalizeSettings, and 
     assert.equal(Core.doesLayoutNodeMatchUrl(layout[3], scriptsMap, mbUrl), false);
     assert.equal(Core.doesLayoutNodeMatchUrl(layout[4], scriptsMap, mbUrl), false);
 });
+
+test('SEARCH_NAMESPACES, parseSearchQuery, stripSearchPrefix, matchesScriptSearch, and pack author backfill', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const vm = require('node:vm');
+
+    // 1. Bundled pack manifest includes author: "chaban"
+    const packsSrc = fs.readFileSync(
+        path.join(__dirname, '..', 'lib', 'BookmarkletToolbarPacks.js'),
+        'utf8'
+    );
+    const packsCtx = {};
+    vm.runInNewContext(`${packsSrc}\nthis.__packs = BUNDLED_BOOKMARKLET_PACKS;`, packsCtx);
+    const bundledMbPack = packsCtx.__packs.find((p) => p.id === 'chaban-bookmarklets');
+    assert.ok(bundledMbPack);
+    assert.equal(bundledMbPack.author, 'chaban');
+
+    // 2. syncPackCache stores author and backfills author on same-version legacy cache (Review Focus #1)
+    const freshSync = Core.syncPackCache(null, bundledMbPack, []);
+    assert.equal(freshSync.packCache.author, 'chaban');
+
+    const legacySameVersionCache = {
+        id: bundledMbPack.id,
+        name: bundledMbPack.name,
+        version: bundledMbPack.version,
+        description: bundledMbPack.description,
+        homepage: bundledMbPack.homepage,
+        scripts: freshSync.packCache.scripts,
+    };
+    const backfilled = Core.syncPackCache(legacySameVersionCache, bundledMbPack, []);
+    assert.equal(backfilled.changed, true);
+    assert.equal(backfilled.packCache.author, 'chaban');
+
+    // Second sync once author is present is a clean no-op
+    const noopSync = Core.syncPackCache(backfilled.packCache, bundledMbPack, []);
+    assert.equal(noopSync.changed, false);
+
+    // 3. SEARCH_NAMESPACES registry & surface filtering
+    assert.equal(Object.isFrozen(Core.SEARCH_NAMESPACES), true);
+    const mgrPrefixes = Core.getSearchNamespaces('manager').map((n) => n.prefix);
+    const palPrefixes = Core.getSearchNamespaces('palette').map((n) => n.prefix);
+    assert.deepEqual(mgrPrefixes, ['pack:', 'author:', 'folder:', 'match:', 'local:', 'pinned:', 'unplaced:']);
+    assert.deepEqual(palPrefixes, [
+        'scripts:',
+        'recent:',
+        'local:',
+        'pack:',
+        'author:',
+        'folder:',
+        'match:',
+        'commands:',
+        'settings:',
+    ]);
+
+    // 4. parseSearchQuery & stripSearchPrefix across aliases and surfaces
+    assert.deepEqual(Core.parseSearchQuery('packs:chaban', 'manager'), {
+        scope: 'pack',
+        prefix: 'pack:',
+        term: 'chaban',
+        chipScope: 'all',
+    });
+    assert.deepEqual(Core.parseSearchQuery('packs:chaban', 'palette'), {
+        scope: 'pack',
+        prefix: 'pack:',
+        term: 'chaban',
+        chipScope: 'scripts',
+    });
+    assert.deepEqual(Core.parseSearchQuery('folders:Edit', 'manager'), {
+        scope: 'folder',
+        prefix: 'folder:',
+        term: 'edit',
+        chipScope: 'folder',
+    });
+    assert.deepEqual(Core.parseSearchQuery('set:vertical', 'palette'), {
+        scope: 'settings',
+        prefix: 'settings:',
+        term: 'vertical',
+        chipScope: 'settings',
+    });
+    assert.deepEqual(Core.parseSearchQuery('cmd:import', 'palette'), {
+        scope: 'commands',
+        prefix: 'commands:',
+        term: 'import',
+        chipScope: 'commands',
+    });
+    assert.equal(Core.stripSearchPrefix('folder: Edit', 'manager'), 'Edit');
+    assert.equal(Core.stripSearchPrefix('settings: dock', 'palette'), 'dock');
+
+    // 5. matchesScriptSearch indexes id, label, custom layout label, folder, author, pack, match, pinned, unplaced
+    const packs = {
+        'chaban-bookmarklets': {
+            id: 'chaban-bookmarklets',
+            name: 'MusicBrainz Bookmarklets',
+            version: '2026.11.19',
+            author: 'chaban',
+            description: 'MB utilities',
+        },
+    };
+    const layout = [
+        { type: 'script', scriptId: 'pack:chaban-bookmarklets/add_to_merge_queue', label: 'My Custom Queue' },
+        {
+            type: 'folder',
+            id: 'folder:edit',
+            name: 'Edit',
+            items: [{ type: 'script', scriptId: 'local:rename_tracks' }],
+        },
+    ];
+    const packScript = {
+        id: 'pack:chaban-bookmarklets/add_to_merge_queue',
+        packId: 'chaban-bookmarklets',
+        source: 'pack:chaban-bookmarklets',
+        name: 'Add currently viewed entity to merge queue',
+        label: 'Merge Queue',
+        description: 'Clicks merge queue link',
+        match: ['*://*.musicbrainz.org/*'],
+    };
+    const localScript = {
+        id: 'local:rename_tracks',
+        source: 'local',
+        name: 'Rename tracks',
+        description: 'Tracklist helper',
+        match: ['*://open.spotify.com/*'],
+    };
+    const unplacedScript = {
+        id: 'local:orphan_tool',
+        source: 'local',
+        name: 'Unplaced Tool',
+        description: '',
+        match: ['*://*/*'],
+    };
+    const ctx = { packs, layout };
+
+    assert.equal(Core.matchesScriptSearch(packScript, Core.parseSearchQuery('merge queue', 'manager'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(packScript, Core.parseSearchQuery('my custom queue', 'palette'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(packScript, Core.parseSearchQuery('add_to_merge_queue', 'manager'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(packScript, Core.parseSearchQuery('author:chaban', 'palette'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(localScript, Core.parseSearchQuery('author:chaban', 'palette'), ctx), false);
+    assert.equal(Core.matchesScriptSearch(packScript, Core.parseSearchQuery('pack:chaban', 'manager'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(localScript, Core.parseSearchQuery('folder:edit', 'palette'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(packScript, Core.parseSearchQuery('folder:edit', 'palette'), ctx), false);
+    assert.equal(Core.matchesScriptSearch(localScript, Core.parseSearchQuery('match:spotify', 'manager'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(packScript, Core.parseSearchQuery('pinned:', 'manager'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(localScript, Core.parseSearchQuery('pinned:', 'manager'), ctx), false);
+    assert.equal(Core.matchesScriptSearch(unplacedScript, Core.parseSearchQuery('unplaced:', 'manager'), ctx), true);
+    assert.equal(Core.matchesScriptSearch(localScript, Core.parseSearchQuery('unplaced:', 'manager'), ctx), false);
+});
