@@ -4567,6 +4567,45 @@ test('Search syntax help popover avoids unnecessary scrollbars and bordered butt
     ui.destroy();
 });
 
+test('Opening a pack script ⓘ popover keeps #pack-info-popover hidden (no empty box at top-left)', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({ url: 'https://musicbrainz.org/release/123/edit' }),
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const packPop = overlayRoot.getElementById('pack-info-popover');
+    assert.equal(packPop.classList.contains('hidden'), true);
+
+    // Click ⓘ on a pack script whose ID starts with "pack:"
+    const packScriptCard = overlayRoot.querySelector(
+        '[data-library-card="pack:chaban-bookmarklets/approve_all"]'
+    );
+    packScriptCard.querySelector('[data-action="script-info"]').click();
+
+    // Script popover is open, while #pack-info-popover MUST remain hidden
+    assert.ok(
+        overlayRoot
+            .querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]')
+            .querySelector('.bt-popover')
+    );
+    assert.equal(
+        packPop.classList.contains('hidden'),
+        true,
+        '#pack-info-popover must stay hidden when a pack script ⓘ popover opens'
+    );
+
+    // Clicking pack header ⓘ opens #pack-info-popover with pack metadata
+    overlayRoot.querySelector('[data-pack-info="chaban-bookmarklets"]').click();
+    assert.equal(packPop.classList.contains('hidden'), false);
+    assert.match(packPop.textContent, /ID:\s*chaban-bookmarklets/);
+
+    ui.destroy();
+});
+
 
 
 
