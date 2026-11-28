@@ -1114,13 +1114,9 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
             const drawer = sr.getElementById('folder-drawer');
             const drawerOpenAfterCreate = !drawer.classList.contains('hidden');
 
-            // 3. Double-click "QC" title in Folder drawer to rename inline to "Review"
-            const drawerTitleSpan = [...drawer.querySelectorAll('span')].find(
-                (s) => s.textContent.trim() === 'QC' && s.querySelector('.bt-icon-folder')
-            );
-            drawerTitleSpan.dispatchEvent(
-                new MouseEvent('dblclick', { bubbles: true, composed: true })
-            );
+            // 3. Click folder rename pencil button in Folder drawer to rename inline to "Review"
+            const renameFolderBtn = drawer.querySelector('[data-action="rename-folder"]');
+            renameFolderBtn.click();
             await new Promise((r) => setTimeout(r, 25));
 
             const renameInput = drawer.querySelector('.bt-inline-edit-input');
