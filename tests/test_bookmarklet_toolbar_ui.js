@@ -4309,6 +4309,113 @@ test('Command Palette shares unified search namespaces, renders drift-free ? hel
     ui.destroy();
 });
 
+test('Manager Option A read-only pack code viewer supports Copy code, Duplicate as Local, Convert to Local, and resets editable mode', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123/edit');
+    const stateChanges = [];
+    let copiedText = null;
+    win.navigator = {
+        clipboard: {
+            writeText(txt) {
+                copiedText = txt;
+                return Promise.resolve();
+            },
+        },
+    };
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({ url: 'https://musicbrainz.org/release/123/edit' }),
+        callbacks: {
+            onStateChange(partial) {
+                stateChanges.push(partial);
+            },
+        },
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const editorBackdrop = overlayRoot.getElementById('editor-backdrop');
+    const edName = overlayRoot.getElementById('ed-name');
+    const edDesc = overlayRoot.getElementById('ed-desc');
+    const edMatch = overlayRoot.getElementById('ed-match');
+    const edCode = overlayRoot.getElementById('ed-code');
+    const edSave = overlayRoot.getElementById('ed-save');
+    const edCopy = overlayRoot.getElementById('ed-copy-code');
+    const edDup = overlayRoot.getElementById('ed-duplicate-local');
+
+    // Local script ⓘ popover omits View code & Duplicate as Local
+    const localCard = overlayRoot.querySelector('[data-library-card="local:tracklist"]');
+    localCard.querySelector('[data-action="script-info"]').click();
+    const localPop = overlayRoot.querySelector('[data-library-card="local:tracklist"]').querySelector('.bt-popover');
+    assert.equal(localPop.querySelectorAll('button').some((b) => /View code/i.test(b.textContent)), false);
+
+    // Pack script ⓘ popover has </> View code and Duplicate as Local
+    const packCard = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]');
+    packCard.querySelector('[data-action="script-info"]').click();
+    const packPop = overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]').querySelector('.bt-popover');
+    const viewCodeBtn = packPop.querySelectorAll('button').find((b) => /View code/i.test(b.textContent));
+    assert.ok(viewCodeBtn, 'Expected </> View code button inside pack script ⓘ popover');
+    assert.ok(packPop.querySelectorAll('button').find((b) => /Duplicate as Local/i.test(b.textContent)));
+
+    // Clicking </> View code opens read-only modal with no Read-only (Pack) header pill
+    viewCodeBtn.click();
+    assert.equal(editorBackdrop.classList.contains('hidden'), false);
+    assert.equal(overlayRoot.getElementById('editor-title').textContent, 'Approve all edits');
+    assert.equal(edName.readOnly, true);
+    assert.equal(edDesc.readOnly, true);
+    assert.equal(edMatch.readOnly, true);
+    assert.equal(edCode.readOnly, true);
+    assert.equal(edSave.classList.contains('hidden'), true);
+    assert.equal(edCopy.classList.contains('hidden'), false);
+    assert.equal(edDup.classList.contains('hidden'), false);
+    assert.equal(edDup.textContent, 'Duplicate as Local');
+
+    // Copy code copies to clipboard
+    edCopy.click();
+    assert.equal(copiedText, 'void 0;');
+
+    // Duplicate as Local transitions to editable New Local Script pre-filled with copy
+    edDup.click();
+    assert.equal(editorBackdrop.classList.contains('hidden'), false);
+    assert.equal(edName.readOnly, false);
+    assert.equal(edCode.readOnly, false);
+    assert.equal(edName.value, 'Approve all edits (Copy)');
+    assert.equal(edSave.classList.contains('hidden'), false);
+    assert.equal(edCopy.classList.contains('hidden'), true);
+
+    // Closing read-only mode and opening + New Local Script resets readOnly = false (Review Focus #3)
+    overlayRoot.getElementById('editor-close').click();
+    overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]').querySelector('[data-action="script-info"]').click();
+    overlayRoot
+        .querySelector('[data-library-card="pack:chaban-bookmarklets/approve_all"]')
+        .querySelector('.bt-popover')
+        .querySelectorAll('button')
+        .find((b) => /View code/i.test(b.textContent))
+        .click();
+    assert.equal(edName.readOnly, true);
+    overlayRoot.getElementById('editor-close').click();
+    overlayRoot.getElementById('btn-new-local').click();
+    assert.equal(edName.readOnly, false);
+    assert.equal(edSave.classList.contains('hidden'), false);
+    overlayRoot.getElementById('editor-close').click();
+
+    // Removed pack script shows Convert to Local in read-only modal and converts cleanly (Review Focus #5)
+    overlayRoot.querySelector('[data-library-card="pack:chaban-bookmarklets/old_removed"]').querySelector('[data-action="script-info"]').click();
+    overlayRoot
+        .querySelector('[data-library-card="pack:chaban-bookmarklets/old_removed"]')
+        .querySelector('.bt-popover')
+        .querySelectorAll('button')
+        .find((b) => /View code/i.test(b.textContent))
+        .click();
+    assert.equal(edDup.textContent, 'Convert to Local');
+    edDup.click();
+    assert.equal(editorBackdrop.classList.contains('hidden'), true);
+    assert.ok(overlayRoot.querySelector('[data-library-card="local:old_removed"]'));
+    assert.ok(stateChanges.some((c) => c.localScripts && c.localScripts['local:old_removed']));
+
+    ui.destroy();
+});
+
 
 
 
