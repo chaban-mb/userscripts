@@ -4889,15 +4889,31 @@ test('Export/Import round-trips settings, Local Script Editor supports short lab
         clientY: 400,
     });
     let touchMovePrevented = false;
-    doc.dispatchEvent({
-        type: 'touchmove',
-        cancelable: true,
-        preventDefault() {
-            touchMovePrevented = true;
-        },
-    });
+    const fireTouchMove = () =>
+        doc.dispatchEvent({
+            type: 'touchmove',
+            cancelable: true,
+            preventDefault() {
+                touchMovePrevented = true;
+            },
+        });
+    fireTouchMove();
+    assert.equal(touchMovePrevented, false, 'touchmove must not be blocked before the drag threshold');
+    doc.dispatchEvent({ type: 'pointermove', pointerId: 7, clientX: 30, clientY: 440 });
+    fireTouchMove();
     assert.equal(touchMovePrevented, true, 'Active touch drag must call preventDefault() on touchmove to block scroll');
     doc.dispatchEvent({ type: 'pointerup', pointerId: 7, clientX: 30, clientY: 400 });
+    touchMovePrevented = false;
+    fireTouchMove();
+    assert.equal(touchMovePrevented, false, 'touchmove must not be blocked after the drag ends');
+
+    // Lost pointerup (Firefox Android): touchend must tear the session down
+    grip.onpointerdown({ pointerType: 'touch', pointerId: 8, button: 0, clientX: 30, clientY: 400 });
+    doc.dispatchEvent({ type: 'pointermove', pointerId: 8, clientX: 30, clientY: 440 });
+    doc.dispatchEvent({ type: 'touchend', touches: [] });
+    touchMovePrevented = false;
+    fireTouchMove();
+    assert.equal(touchMovePrevented, false, 'touchend fallback must release the scroll block');
 
     const overlayCss =
         overlayRoot.adoptedStyleSheets?.[0]?.cssText ||
