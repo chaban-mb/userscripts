@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        ListenBrainz: Extended Controls
 // @namespace   https://musicbrainz.org/user/chaban
-// @version     1.2.13
+// @version     1.2.14
 // @description Allows customizing which actions are shown in listen controls cards, moving "Open in Music Service" links to the main controls area, displaying source info, and auto-copying text in the "Link Listen" modal.
 // @tag         ai-created
 // @author      chaban
@@ -49,6 +49,7 @@
             bandcamp: 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/bandcamp.svg',
             'booming music': 'https://github.com/mardous/BoomingMusic/raw/master/metadata/en-US/images/icon.png',
             deezer: 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/deezer.svg',
+            'event horizon': 'https://raw.githubusercontent.com/majkinetor/musicbrainz-userscripts/refs/heads/main/userscripts/event_horizon/icon.svg',
             foobar2000: 'https://upload.wikimedia.org/wikipedia/de/7/7c/Foobar2000_Icon.svg',
             funkwhale: 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/funkwhale.svg',
             gonic: 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/gonic.svg',
