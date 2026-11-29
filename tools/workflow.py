@@ -28,9 +28,9 @@ def run_cmd(cmd):
     res = subprocess.run(cmd, shell=True, text=True, capture_output=True)
     return res.stdout.strip() if res.returncode == 0 else ""
 
-def get_git_stdout(args):
+def get_git_stdout(args, cwd=None):
     try:
-        res = subprocess.run(args, capture_output=True, text=True, encoding='utf-8', check=True)
+        res = subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding='utf-8', check=True)
         return res.stdout
     except subprocess.CalledProcessError:
         return ""
@@ -402,11 +402,41 @@ def do_check(json_format=False, concise=False, main_branch=None, check_all=False
 
 def do_build(repo_root=None):
     script_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'build_list.py')
+    if not os.path.exists(script_path):
+        return 1
     cmd = [sys.executable, script_path]
     if repo_root:
         cmd.extend(['--root', str(repo_root)])
     res = subprocess.run(cmd)
     return res.returncode
+
+
+def run_rebase_resolving_userscripts_list(rebase_cmd, cwd=None):
+    """Run a git rebase command, auto-resolving conflicts isolated to generated docs/USERSCRIPTS.md."""
+    res = subprocess.run(rebase_cmd, cwd=cwd)
+    while res.returncode != 0:
+        unmerged = [
+            f.strip().replace('\\', '/')
+            for f in get_git_stdout(['git', 'diff', '--name-only', '--diff-filter=U'], cwd=cwd).splitlines()
+            if f.strip()
+        ]
+        if unmerged != ['docs/USERSCRIPTS.md']:
+            raise subprocess.CalledProcessError(res.returncode, rebase_cmd)
+
+        print(f"{COLOR_YELLOW}Auto-resolving conflict in generated docs/USERSCRIPTS.md during rebase...{COLOR_RESET}")
+        if do_build(repo_root=cwd) != 0:
+            theirs_res = subprocess.run(['git', 'checkout', '--theirs', '--', 'docs/USERSCRIPTS.md'], cwd=cwd)
+            if theirs_res.returncode != 0:
+                subprocess.run(['git', 'checkout', '--ours', '--', 'docs/USERSCRIPTS.md'], cwd=cwd, check=True)
+        subprocess.run(['git', 'add', '--', 'docs/USERSCRIPTS.md'], cwd=cwd, check=True)
+
+        has_staged = subprocess.run(['git', 'diff', '--cached', '--quiet'], cwd=cwd).returncode != 0
+        if has_staged:
+            env = os.environ.copy()
+            env['GIT_EDITOR'] = 'true'
+            res = subprocess.run(['git', '-c', 'core.editor=true', 'rebase', '--continue'], cwd=cwd, env=env)
+        else:
+            res = subprocess.run(['git', 'rebase', '--skip'], cwd=cwd)
 
 PROTECTED_BRANCHES = {'main', 'master', 'dev', 'development', 'dist'}
 
@@ -1060,10 +1090,10 @@ def do_release(non_interactive=False, json_output=False, bump_strategy="auto", s
 
             if fixup_targets:
                 print(f"\n{COLOR_CYAN}Folding version bumps into unreleased commits via atomic autosquash rebase...{COLOR_RESET}")
-                subprocess.run([
+                run_rebase_resolving_userscripts_list([
                     'git', '-c', 'sequence.editor=true', 'rebase', '-i',
                     '--autosquash', '--autostash', main_branch
-                ], check=True)
+                ])
                 print(f"{COLOR_GREEN}Version bumps successfully folded into commits (0 extra bump commits).{COLOR_RESET}")
     else:
         for script in selected_scripts:
@@ -1281,7 +1311,7 @@ def do_release(non_interactive=False, json_output=False, bump_strategy="auto", s
                 ff_res = subprocess.run(['git', 'merge', '--ff-only', main_branch], capture_output=True, text=True)
                 if ff_res.returncode != 0:
                     print(f"{COLOR_CYAN}Rebasing {release_branch} onto {main_branch} to maintain clean linear history...{COLOR_RESET}")
-                    subprocess.run(['git', 'rebase', '--autostash', main_branch], check=True)
+                    run_rebase_resolving_userscripts_list(['git', 'rebase', '--autostash', main_branch])
                     subprocess.run(['git', 'push', remote, release_branch, '--force-with-lease'], check=True)
                 else:
                     subprocess.run(['git', 'push', remote, release_branch], check=True)

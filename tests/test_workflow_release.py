@@ -930,6 +930,77 @@ class WorkflowReleaseTests(unittest.TestCase):
             self.assertNotIn("Leaked WIP Script", main_list)
             self.assertNotIn("WIP Unreleased Script", main_list)
 
+    def test_selective_release_auto_resolves_userscripts_md_rebase_conflict(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wf_rel_") as tmp_dir:
+            _, repo = self._setup_repo(Path(tmp_dir))
+
+            self._run(["git", "checkout", "main"], cwd=repo)
+            shutil.copy2(WORKFLOW_PY.parent / "build_list.py", repo / "tools" / "build_list.py")
+            (repo / "docs").mkdir(exist_ok=True)
+            self._run([sys.executable, str(repo / "tools" / "build_list.py")], cwd=repo)
+            leaked = (repo / "docs" / "USERSCRIPTS.md").read_text(encoding="utf-8") + "\n## WIP Unreleased Script\n\nInitial WIP docs\n"
+            (repo / "docs" / "USERSCRIPTS.md").write_text(leaked, encoding="utf-8")
+            self._run(["git", "add", "tools/build_list.py", "docs/USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "commit", "-m", "chore: seed main with leaked USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "push", "origin", "main"], cwd=repo)
+
+            self._run(["git", "checkout", "dev"], cwd=repo)
+            self._run(["git", "rebase", "main"], cwd=repo)
+
+            # Dev has an unreleased WIP script and a commit editing both WIP docs and another file
+            (repo / "src" / "wip-script.user.js").write_text(
+                USERJS_TEMPLATE.format(name="WIP Unreleased Script", body="wip"),
+                encoding="utf-8",
+            )
+            (repo / "docs" / "notes.md").write_text("wip notes\n", encoding="utf-8")
+            self._run(["git", "add", "src/wip-script.user.js"], cwd=repo)
+            self._run([sys.executable, str(repo / "tools" / "build_list.py")], cwd=repo)
+            self._run(["git", "add", "docs/notes.md", "docs/USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "commit", "-m", "feat(wip): add WIP script and update docs"], cwd=repo)
+
+            # Simulate an earlier selective release on main that rebuilt docs/USERSCRIPTS.md without WIP script
+            self._run(["git", "checkout", "main"], cwd=repo)
+            self._run([sys.executable, str(repo / "tools" / "build_list.py")], cwd=repo)
+            self._run(["git", "add", "docs/USERSCRIPTS.md"], cwd=repo)
+            self._run(["git", "commit", "-m", "chore(docs): update userscripts list"], cwd=repo)
+            self._run(["git", "push", "origin", "main"], cwd=repo)
+
+            # Back on dev, bump and commit script-a, then selectively release only script-a
+            self._run(["git", "checkout", "dev"], cwd=repo)
+            updated_a = USERJS_TEMPLATE.format(name="Script A", body="v2").replace(
+                "// @version      1.0.0", "// @version      1.0.1"
+            )
+            (repo / "src" / "script-a.user.js").write_text(updated_a, encoding="utf-8")
+            self._run(["git", "add", "src/script-a.user.js"], cwd=repo)
+            self._run(["git", "commit", "-m", "fix(script-a): update a"], cwd=repo)
+
+            res = self._run(
+                [
+                    sys.executable,
+                    str(repo / "tools" / "workflow.py"),
+                    "release",
+                    "--non-interactive",
+                    "--scripts",
+                    "script-a",
+                    "--push",
+                ],
+                cwd=repo,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(self._run(["git", "branch", "--show-current"], cwd=repo).stdout.strip(), "dev")
+
+            main_a = self._run(["git", "show", "origin/main:src/script-a.user.js"], cwd=repo).stdout
+            self.assertIn("'v2'", main_a)
+            main_list = self._run(["git", "show", "origin/main:docs/USERSCRIPTS.md"], cwd=repo).stdout
+            self.assertNotIn("WIP Unreleased Script", main_list)
+
+            dev_list = (repo / "docs" / "USERSCRIPTS.md").read_text(encoding="utf-8")
+            self.assertIn("## WIP Unreleased Script", dev_list)
+            self.assertEqual((repo / "docs" / "notes.md").read_text(encoding="utf-8"), "wip notes\n")
+            is_ancestor = self._run(["git", "merge-base", "--is-ancestor", "origin/main", "dev"], cwd=repo, check=False)
+            self.assertEqual(is_ancestor.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
