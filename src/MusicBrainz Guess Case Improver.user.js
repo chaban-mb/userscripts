@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz: Guess Case Improver
 // @namespace    https://musicbrainz.org/user/chaban
-// @version      0.11.2
+// @version      0.11.3
 // @tag          ai-created
 // @description  Improves the native "Guess Case" for release, recording and track titles with advanced artist and ETI parsing. Also removes artist from title and duplicate artists after using "Guess feat. artists" on tracklists.
 // @author       chaban
@@ -1472,24 +1472,57 @@
             return;
         }
 
+        let activePreview = false;
+        let previewBaseValue = null;
+
+        const getReleaseNameObservable = () => {
+            if (input.id === 'name' || input.name === 'name') {
+                const release = window.MB?._releaseEditor?.rootField?.release?.()
+                    || window.MB?.releaseEditor?.rootField?.release?.();
+                if (release && typeof release.name === 'function') {
+                    return release.name;
+                }
+            }
+            return null;
+        };
+
+        const getPristineValue = () => {
+            const releaseName = getReleaseNameObservable();
+            if (releaseName) {
+                const modelValue = typeof releaseName.peek === 'function' ? releaseName.peek() : releaseName();
+                if (typeof modelValue === 'string') {
+                    pristineValues.set(input, modelValue);
+                    return modelValue;
+                }
+            }
+            return pristineValues.get(input) ?? input.value;
+        };
+
         if (!pristineValues.has(input)) {
-            pristineValues.set(input, input.value);
+            pristineValues.set(input, getPristineValue());
         }
 
         const updatePristineValue = (event) => {
-            if (event && !event.isTrusted) return;
+            if (activePreview || input.classList.contains('preview')) return;
+            if (event && event.type === 'focus' && !event.isTrusted) return;
+            pristineValues.set(input, input.value);
+        };
+
+        const handleCommittedChange = () => {
+            activePreview = false;
+            input.classList.remove('preview');
             pristineValues.set(input, input.value);
         };
 
         input.addEventListener('focus', updatePristineValue);
         input.addEventListener('input', updatePristineValue);
-
-        let activePreview = false;
+        input.addEventListener('change', handleCommittedChange);
 
         const handleMouseEnter = (event) => {
             if (event.buttons !== 0) return;
 
-            const originalValue = pristineValues.get(input);
+            const originalValue = getPristineValue();
+            previewBaseValue = originalValue;
             activePreview = true;
 
             setTimeout(() => {
@@ -1509,10 +1542,11 @@
         };
 
         const handleMouseLeave = () => {
+            previewBaseValue = null;
             if (activePreview) {
                 activePreview = false;
-                const originalValue = pristineValues.get(input);
-                setInputValue(input, originalValue);
+                const originalValue = getPristineValue();
+                input.value = originalValue;
                 input.classList.remove('preview');
             }
         };
@@ -1521,13 +1555,16 @@
             log('"Guess Case" click detected.');
             activePreview = false;
             input.classList.remove('preview');
-            const originalValue = pristineValues.get(input);
+            const originalValue = previewBaseValue ?? getPristineValue();
+            previewBaseValue = null;
 
             setTimeout(() => {
                 const nativeValue = input.value;
                 const enhancedValue = applyAdvancedRules(nativeValue, originalValue);
 
-                setInputValue(input, enhancedValue);
+                if (input.value !== enhancedValue) {
+                    setInputValue(input, enhancedValue);
+                }
 
                 pristineValues.set(input, enhancedValue);
             }, 0);
@@ -1924,6 +1961,14 @@
                     }));
 
                 originalGuessReleaseFeatArtists.call(this, release, event);
+
+                const releaseTitleInput = document.getElementById('name') || document.querySelector('input[name="name"]');
+                if (releaseTitleInput) {
+                    const updatedReleaseName = typeof release.name === 'function'
+                        ? (typeof release.name.peek === 'function' ? release.name.peek() : release.name())
+                        : releaseTitleInput.value;
+                    pristineValues.set(releaseTitleInput, updatedReleaseName);
+                }
 
                 trackData.forEach(({ track, originalTitle, originalArtists }) => {
                     try {

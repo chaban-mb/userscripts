@@ -2541,6 +2541,200 @@ runTestCase('60. [Regression] Release title guess case should not revert on mous
     assert.strictEqual(this.hasPreviewClass, false, 'Preview class should be removed after click');
 });
 
+runTestCase('67. [Regression] Release title cleaned by guessReleaseFeatArtists must not revert on subsequent Guess Case hover/mouseleave', () => {
+    const originalSetTimeout = context.setTimeout;
+    const originalMB = windowMock.MB;
+    const queuedTimers = [];
+    context.setTimeout = (cb) => {
+        queuedTimers.push(cb);
+    };
+    const flushTimers = () => {
+        while (queuedTimers.length) {
+            const cb = queuedTimers.shift();
+            cb();
+        }
+    };
+
+    try {
+        const inputListeners = {};
+        const classes = new Set();
+        let focusCalls = 0;
+        let changeEventsOnMouseLeave = 0;
+        let inMouseLeave = false;
+
+        let releaseNameValue = 'POP LIFE! (feat. HATSUNE MIKU)';
+        const releaseNameObs = function (v) {
+            if (arguments.length > 0) {
+                releaseNameValue = v;
+                input.value = v;
+            }
+            return releaseNameValue;
+        };
+        releaseNameObs.peek = () => releaseNameValue;
+
+        const input = {
+            id: 'name',
+            name: 'name',
+            value: releaseNameValue,
+            classList: {
+                add: (c) => classes.add(c),
+                remove: (c) => classes.delete(c),
+                contains: (c) => classes.has(c),
+            },
+            focus: () => { focusCalls++; },
+            setSelectionRange: () => {},
+            addEventListener: (type, fn) => {
+                (inputListeners[type] = inputListeners[type] || []).push(fn);
+            },
+            dispatchEvent: (ev) => {
+                if (inMouseLeave && ev.type === 'change') {
+                    changeEventsOnMouseLeave++;
+                }
+                if (ev.type === 'change') {
+                    // Simulate Knockout binding syncing DOM change back to observable
+                    releaseNameValue = input.value;
+                }
+                for (const fn of (inputListeners[ev.type] || [])) {
+                    fn(ev);
+                }
+            },
+        };
+
+        const buttonListeners = {};
+        const button = {
+            dataset: {},
+            title: 'Guess case',
+            closest: (sel) => (sel === '.row, td' ? { querySelector: () => input } : sel.includes('.guesscase-title') ? button : null),
+            addEventListener: (type, fn) => {
+                (buttonListeners[type] = buttonListeners[type] || []).push(fn);
+            },
+        };
+
+        windowMock.MB = {
+            _releaseEditor: {
+                rootField: {
+                    release: () => ({ name: releaseNameObs }),
+                },
+            },
+        };
+
+        // 1. Enhance Guess Case button while title still has "(feat. HATSUNE MIKU)"
+        lib.enhanceReactGuessCase(button);
+
+        // 2. Simulate native guessReleaseFeatArtists updating Knockout release.name without DOM events
+        releaseNameObs('POP LIFE!');
+        assert.strictEqual(input.value, 'POP LIFE!');
+
+        // 3. Pointer briefly hovers over adjacent Guess Case button, then leaves
+        // (Native/Apollo preview shows "Pop Life!" on mouseenter)
+        input.value = 'Pop Life!';
+        for (const fn of (buttonListeners.mouseenter || [])) {
+            fn({ type: 'mouseenter', buttons: 0 });
+        }
+        flushTimers();
+
+        inMouseLeave = true;
+        for (const fn of (buttonListeners.mouseleave || [])) {
+            fn({ type: 'mouseleave' });
+        }
+        inMouseLeave = false;
+        flushTimers();
+
+        this.finalInputValue = input.value;
+        this.finalModelValue = releaseNameObs();
+        this.hasPreviewClass = classes.has('preview');
+        this.focusCalls = focusCalls;
+        this.changeEventsOnMouseLeave = changeEventsOnMouseLeave;
+    } finally {
+        context.setTimeout = originalSetTimeout;
+        windowMock.MB = originalMB;
+    }
+}, () => {
+    assert.strictEqual(this.finalInputValue, 'POP LIFE!', 'Input value must stay cleaned after Guess Case mouseleave');
+    assert.strictEqual(this.finalModelValue, 'POP LIFE!', 'Knockout release.name must not revert to pre-guessFeat title');
+    assert.strictEqual(this.hasPreviewClass, false, 'Preview class must be removed on mouseleave');
+    assert.strictEqual(this.focusCalls, 0, 'mouseleave must not steal focus via setInputValue');
+    assert.strictEqual(this.changeEventsOnMouseLeave, 0, 'mouseleave must not dispatch change events');
+});
+
+runTestCase('68. [Regression] Release title updated via synthetic change (Apollo stopImmediatePropagation) must not revert on mouseleave', () => {
+    const originalSetTimeout = context.setTimeout;
+    const queuedTimers = [];
+    context.setTimeout = (cb) => {
+        queuedTimers.push(cb);
+    };
+    const flushTimers = () => {
+        while (queuedTimers.length) {
+            const cb = queuedTimers.shift();
+            cb();
+        }
+    };
+
+    try {
+        const inputListeners = {};
+        const classes = new Set();
+        const input = {
+            id: 'name',
+            name: 'name',
+            value: 'POP LIFE! (feat. HATSUNE MIKU)',
+            classList: {
+                add: (c) => classes.add(c),
+                remove: (c) => classes.delete(c),
+                contains: (c) => classes.has(c),
+            },
+            focus: () => {},
+            setSelectionRange: () => {},
+            addEventListener: (type, fn) => {
+                (inputListeners[type] = inputListeners[type] || []).push(fn);
+            },
+            dispatchEvent: (ev) => {
+                for (const fn of (inputListeners[ev.type] || [])) {
+                    fn(ev);
+                }
+            },
+        };
+
+        const buttonListeners = {};
+        const button = {
+            dataset: {},
+            title: 'Guess case',
+            closest: (sel) => (sel === '.row, td' ? { querySelector: () => input } : sel.includes('.guesscase-title') ? button : null),
+            addEventListener: (type, fn) => {
+                (buttonListeners[type] = buttonListeners[type] || []).push(fn);
+            },
+        };
+
+        lib.enhanceReactGuessCase(button);
+
+        // 1. Hover Guess Case button
+        input.value = 'Pop Life! (feat. Hatsune Miku)';
+        for (const fn of (buttonListeners.mouseenter || [])) {
+            fn({ type: 'mouseenter', buttons: 0 });
+        }
+        flushTimers();
+
+        // 2. Apollo handles click with stopImmediatePropagation (bypassing our click handler)
+        // and commits the new value via synthetic input/change events
+        input.value = 'POP LIFE!';
+        input.dispatchEvent({ type: 'input', isTrusted: false, bubbles: true });
+        input.dispatchEvent({ type: 'change', isTrusted: false, bubbles: true });
+
+        // 3. Pointer leaves button
+        for (const fn of (buttonListeners.mouseleave || [])) {
+            fn({ type: 'mouseleave' });
+        }
+        flushTimers();
+
+        this.finalValue = input.value;
+        this.hasPreviewClass = classes.has('preview');
+    } finally {
+        context.setTimeout = originalSetTimeout;
+    }
+}, () => {
+    assert.strictEqual(this.finalValue, 'POP LIFE!', 'Synthetic committed change must not be reverted on mouseleave');
+    assert.strictEqual(this.hasPreviewClass, false, 'Preview class must be cleared after committed change');
+});
+
 if (!isVerbose) process.stdout.write('\n\n');
 if (failedTestsCount === 0) {
     console.log(`${green('✓')} Test Suite Complete: ${passedTestsCount} passed, 0 failed.`);
