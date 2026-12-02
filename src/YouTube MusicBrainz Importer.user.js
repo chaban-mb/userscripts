@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        YouTube: MusicBrainz Importer
 // @namespace   https://musicbrainz.org/user/chaban
-// @version     2.15.2
+// @version     2.15.3
 // @description Imports YouTube videos to MusicBrainz as a new standalone recording
 // @tag         ai-created
 // @author      nikki, RustyNova, chaban
@@ -2259,12 +2259,24 @@ class PermanentError extends Error {
 
             const lookups = urlsToQuery.map(url => {
                 const mbUrlEntity = mbResults.get(url);
+                const lookupError = mbResults?.errors?.get?.(url) || null;
                 const isVideo = url.includes('/watch?v=');
                 const source = mbResults.sources?.get(url) || (cachedUrlMap.get(url) ? 'cache' : 'network');
                 if (source === 'cache') {
                     cacheHits++;
                 } else {
                     cacheMisses++;
+                }
+
+                if (lookupError) {
+                    return {
+                        url,
+                        type: isVideo ? 'video' : 'channel',
+                        source,
+                        status: 'error',
+                        matches: null,
+                        error: lookupError.message
+                    };
                 }
 
                 if (isVideo) {
@@ -2372,11 +2384,22 @@ class PermanentError extends Error {
 
             const lookups = (urlsToQuery || []).map(url => {
                 const mbUrlEntity = mbResults?.get?.(url);
+                const lookupError = mbResults?.errors?.get?.(url) || null;
                 const source = mbResults?.sources?.get?.(url) || (cachedUrlMap?.get?.(url) ? 'cache' : 'network');
                 if (source === 'cache') {
                     cacheHits++;
                 } else {
                     cacheMisses++;
+                }
+
+                if (lookupError) {
+                    return {
+                        url,
+                        source,
+                        status: 'error',
+                        matches: null,
+                        error: lookupError.message
+                    };
                 }
 
                 const entities = [];
@@ -2711,21 +2734,23 @@ class PermanentError extends Error {
             this._form.insertBefore(field, this._submitButton.container);
         }
 
-        _setMousedownHandler(handler) {
-            if (this._mousedownHandler) {
-                this._submitButton.element.removeEventListener('pointerdown', this._mousedownHandler);
-                this._submitButton.element.removeEventListener('mousedown', this._mousedownHandler);
+        _setMousedownHandler(handler, targetElement = this._submitButton.element) {
+            if (this._mousedownHandler && this._mousedownTarget) {
+                this._mousedownTarget.removeEventListener('pointerdown', this._mousedownHandler);
+                this._mousedownTarget.removeEventListener('mousedown', this._mousedownHandler);
                 this._mousedownHandler = null;
+                this._mousedownTarget = null;
             }
-            if (handler) {
+            if (handler && targetElement) {
                 let fired = false;
                 this._mousedownHandler = (e) => {
                     if (fired) return;
                     fired = true;
                     handler(e);
                 };
-                this._submitButton.element.addEventListener('pointerdown', this._mousedownHandler, { once: true });
-                this._submitButton.element.addEventListener('mousedown', this._mousedownHandler, { once: true });
+                this._mousedownTarget = targetElement;
+                targetElement.addEventListener('pointerdown', this._mousedownHandler, { once: true });
+                targetElement.addEventListener('mousedown', this._mousedownHandler, { once: true });
             }
         }
 
@@ -2836,16 +2861,18 @@ class PermanentError extends Error {
 
             const invalidateCacheAndPrefetch = () => {
                 const urlsToInvalidate = [canonicalYtUrl];
-                if (youtubeVideoData.snippet.channelId) {
-                    urlsToInvalidate.push(new URL(`https://www.youtube.com/channel/${youtubeVideoData.snippet.channelId}`).toString());
-                }
-                if (youtubeVideoData.snippet.channelHandle) {
-                    const cleanHandle = youtubeVideoData.snippet.channelHandle.startsWith('@')
-                        ? youtubeVideoData.snippet.channelHandle
-                        : `@${youtubeVideoData.snippet.channelHandle}`;
-                    const handleUrl = new URL(`https://www.youtube.com/${cleanHandle}`).toString();
-                    if (!urlsToInvalidate.includes(handleUrl)) {
-                        urlsToInvalidate.push(handleUrl);
+                if (!artistMbid) {
+                    if (youtubeVideoData.snippet.channelId) {
+                        urlsToInvalidate.push(new URL(`https://www.youtube.com/channel/${youtubeVideoData.snippet.channelId}`).toString());
+                    }
+                    if (youtubeVideoData.snippet.channelHandle) {
+                        const cleanHandle = youtubeVideoData.snippet.channelHandle.startsWith('@')
+                            ? youtubeVideoData.snippet.channelHandle
+                            : `@${youtubeVideoData.snippet.channelHandle}`;
+                        const handleUrl = new URL(`https://www.youtube.com/${cleanHandle}`).toString();
+                        if (!urlsToInvalidate.includes(handleUrl)) {
+                            urlsToInvalidate.push(handleUrl);
+                        }
                     }
                 }
                 console.info(`[${GM.info.script.name}] Action button clicked: Clearing cache for video ID "${videoId}"`, {
@@ -2897,6 +2924,17 @@ class PermanentError extends Error {
                         icon: SVGIcons.clock,
                         variant: 'update'
                     });
+                    const invalidateVideoCache = () => {
+                        const urlsToInvalidate = [canonicalYtUrl];
+                        console.info(`[${GM.info.script.name}] Action button clicked: Clearing cache for video ID "${youtubeVideoData?.id || ''}"`, {
+                            event: 'action_button_clicked',
+                            action: 'update_length',
+                            videoId: youtubeVideoData?.id || '',
+                            urlsToInvalidate
+                        });
+                        YouTubeMusicBrainzImporter._mbApi.invalidateCacheForUrl(urlsToInvalidate);
+                    };
+                    this._setMousedownHandler(invalidateVideoCache, button.element);
                     actionResult = {
                         outcome,
                         buttonVariant: 'update',
@@ -3731,6 +3769,17 @@ class PermanentError extends Error {
             this._activeChannelKey = null;
         },
 
+        _formatApiErrorMessage: function (error) {
+            const apiName = error?.apiName || 'API';
+            if (error?.status === 503 || error?.status === 429) {
+                return L10n.getString('errorApiRateLimit', { apiName });
+            }
+            if (error?.status === 0 || error?.status === 408 || /network error|timed out/i.test(error?.message || '')) {
+                return L10n.getString('errorApiNetwork', { apiName });
+            }
+            return L10n.getString('errorProcessing');
+        },
+
         lookupMbUrls: async function (canonicalUrls, signal = null) {
             try {
                 return await this._mbApi.lookupUrl(canonicalUrls, [
@@ -3748,10 +3797,17 @@ class PermanentError extends Error {
                 if (error.name !== 'PermanentError') {
                     console.error(`[${GM.info.script.name}] An unexpected error occurred looking up MusicBrainz URLs:`, error);
                 }
-                // On error, return a map with null values for all requested URLs
+                // On error, return a map with null values and record the error per URL
                 const resultsMap = new Map();
+                const errorsMap = new Map();
                 const urls = Array.isArray(canonicalUrls) ? canonicalUrls : [canonicalUrls];
-                urls.forEach(url => resultsMap.set(url, null));
+                urls.forEach(url => {
+                    resultsMap.set(url, null);
+                    if (error?.name !== 'PermanentError') {
+                        errorsMap.set(url, error);
+                    }
+                });
+                resultsMap.errors = errorsMap;
                 return resultsMap;
             }
         },
@@ -4212,7 +4268,7 @@ class PermanentError extends Error {
                     return;
                 }
 
-                cachedUrlMap = new Map(urlsToQuery.map(u => [u, this._mbApi.cache.has(u)]));
+                cachedUrlMap = new Map(urlsToQuery.map(u => [u, this._mbApi.getFromCache(u) !== undefined]));
                 const isAllCached = urlsToQuery.every(u => cachedUrlMap.get(u));
                 if (!isAllCached) {
                     ChannelButtonManager.setPending();
@@ -4299,19 +4355,35 @@ class PermanentError extends Error {
                         prefilledExternalLinksCount: 0
                     };
                 } else {
-                    ChannelButtonManager.displaySearchOrAdd(
-                        channelData.channelTitle,
-                        channelData.canonicalUrl || (channelData.channelId ? new URL(`https://www.youtube.com/channel/${channelData.channelId}`).href : null),
-                        urlsToQuery,
-                        candidateExternalLinks
-                    );
-                    outcome = 'unlinked_add_artist';
-                    actionResult = {
-                        buttonVariant: 'brand-mb',
-                        resolvedEntity: null,
-                        prefilledExternalLinksCount: candidateExternalLinks.length,
-                        candidateExternalLinks
-                    };
+                    const lookupError = urlsToQuery.map(u => mbResults?.errors?.get?.(u)).find(Boolean);
+                    if (lookupError) {
+                        const errorMessage = this._formatApiErrorMessage(lookupError);
+                        ChannelButtonManager.displayError(errorMessage);
+                        outcome = 'error';
+                        actionResult = {
+                            outcome: 'error',
+                            buttonVariant: 'error',
+                            error: {
+                                message: lookupError.message,
+                                status: lookupError.status,
+                                apiName: lookupError.apiName || 'MusicBrainz API'
+                            }
+                        };
+                    } else {
+                        ChannelButtonManager.displaySearchOrAdd(
+                            channelData.channelTitle,
+                            channelData.canonicalUrl || (channelData.channelId ? new URL(`https://www.youtube.com/channel/${channelData.channelId}`).href : null),
+                            urlsToQuery,
+                            candidateExternalLinks
+                        );
+                        outcome = 'unlinked_add_artist';
+                        actionResult = {
+                            buttonVariant: 'brand-mb',
+                            resolvedEntity: null,
+                            prefilledExternalLinksCount: candidateExternalLinks.length,
+                            candidateExternalLinks
+                        };
+                    }
                 }
 
                 const buttonRenderedMs = Math.round(performance.now() - startTime);
@@ -4453,7 +4525,7 @@ class PermanentError extends Error {
                 if (youtubeChannelUrl) urlsToQuery.push(youtubeChannelUrl);
                 if (youtubeHandleUrl && !urlsToQuery.includes(youtubeHandleUrl)) urlsToQuery.push(youtubeHandleUrl);
 
-                cachedUrlMap = new Map(urlsToQuery.map(u => [u, this._mbApi.cache.has(u)]));
+                cachedUrlMap = new Map(urlsToQuery.map(u => [u, this._mbApi.getFromCache(u) !== undefined]));
                 const isFullyCached = urlsToQuery.every(u => cachedUrlMap.get(u));
 
                 // If uncached, set pending dimmed state while querying to avoid layout jump
@@ -4548,6 +4620,21 @@ class PermanentError extends Error {
         _handleRecordingImport: async function (ytData, canonicalYtUrl, youtubeChannelUrl, mbResults, mbVideoUrlEntity, artistMbid, youtubeHandleUrl = null, signal = null) {
             try {
                 if (signal?.aborted) return null;
+                const videoLookupError = mbResults?.errors?.get?.(canonicalYtUrl);
+                if (videoLookupError) {
+                    const errorMessage = this._formatApiErrorMessage(videoLookupError);
+                    RecordingButtonManager.displayError(errorMessage);
+                    return {
+                        outcome: 'error',
+                        buttonVariant: 'error',
+                        error: {
+                            message: videoLookupError.message,
+                            status: videoLookupError.status,
+                            apiName: videoLookupError.apiName || 'MusicBrainz API'
+                        }
+                    };
+                }
+
                 const videoUrlEntity = mbVideoUrlEntity !== undefined ? mbVideoUrlEntity : mbResults.get(canonicalYtUrl);
                 const artistId = artistMbid !== undefined
                     ? artistMbid
@@ -4573,11 +4660,11 @@ class PermanentError extends Error {
                 if (error?.name === 'AbortError' || signal?.aborted) return null;
                 console.error(`[${GM.info.script.name}] Error in recording import logic:`, error);
                 const apiName = error.apiName || 'API';
-                const errorMessage = error.status === 503 ? L10n.getString('errorApiRateLimit', { apiName }) : L10n.getString('errorProcessing');
+                const errorMessage = this._formatApiErrorMessage(error);
                 RecordingButtonManager.displayError(errorMessage);
                 return {
                     outcome: 'error',
-                    buttonVariant: 'alert',
+                    buttonVariant: 'error',
                     error: { message: error.message, status: error.status, apiName }
                 };
             }
