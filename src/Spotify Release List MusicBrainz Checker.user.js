@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Spotify Release List: MusicBrainz Checker
 // @namespace   https://musicbrainz.org/user/chaban
-// @version     1.0.6
+// @version     1.0.7
 // @description Checks releases on Spotify Release List instances against MusicBrainz. Fades or hides found releases and collapses date groups where everything is catalogued.
 // @tag         ai-created
 // @author      chaban
