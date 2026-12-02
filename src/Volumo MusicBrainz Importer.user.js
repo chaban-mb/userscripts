@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        Volumo: MusicBrainz Importer
 // @namespace   https://musicbrainz.org/user/chaban
-// @version     1.4.7
+// @version     1.4.8
 // @description Allows importing releases from Volumo into MusicBrainz.
 // @tag         ai-created
 // @author      chaban
@@ -102,16 +102,55 @@ class MusicBrainzAPI {
         if (!headerStr) {
             return headers;
         }
-        const headerPairs = headerStr.split('\u000d\u000a');
+        const headerPairs = headerStr.split(/\r?\n/);
         for (const headerPair of headerPairs) {
-            const index = headerPair.indexOf('\u003a\u0020');
+            const index = headerPair.indexOf(':');
             if (index > 0) {
-                const key = headerPair.substring(0, index).toLowerCase();
-                const value = headerPair.substring(index + 2);
-                headers[key] = value;
+                const key = headerPair.substring(0, index).trim().toLowerCase();
+                const value = headerPair.substring(index + 1).trim();
+                if (key) {
+                    headers[key] = value;
+                }
             }
         }
         return headers;
+    }
+
+    _computeNextAvailableTime(headers, responseTime) {
+        const minNextTime = responseTime + this.rate_limit_delay;
+        const serverDateMs = headers['date'] ? Date.parse(headers['date']) : NaN;
+        const serverNowMs = !isNaN(serverDateMs) ? serverDateMs : responseTime;
+
+        let headerNextTime = 0;
+
+        if (headers['retry-after'] !== undefined) {
+            const rawRetryAfter = headers['retry-after'].trim();
+            if (/^\d+$/.test(rawRetryAfter)) {
+                const retryAfterSeconds = parseInt(rawRetryAfter, 10);
+                if (retryAfterSeconds > 0) {
+                    headerNextTime = responseTime + (retryAfterSeconds * 1000);
+                }
+            } else {
+                const retryDateMs = Date.parse(rawRetryAfter);
+                if (!isNaN(retryDateMs)) {
+                    const deltaMs = retryDateMs - serverNowMs;
+                    if (deltaMs > 0) {
+                        headerNextTime = responseTime + deltaMs;
+                    }
+                }
+            }
+        } else {
+            const rateLimitRemaining = parseInt(headers['x-ratelimit-remaining'], 10);
+            const rateLimitResetSec = parseInt(headers['x-ratelimit-reset'], 10);
+            if (!isNaN(rateLimitRemaining) && rateLimitRemaining <= 0 && !isNaN(rateLimitResetSec)) {
+                const deltaMs = (rateLimitResetSec * 1000) - serverNowMs;
+                if (deltaMs > 0) {
+                    headerNextTime = responseTime + deltaMs;
+                }
+            }
+        }
+
+        return Math.max(minNextTime, headerNextTime);
     }
 
     /**
@@ -197,28 +236,29 @@ class MusicBrainzAPI {
                             }
                             const responseTime = Date.now();
                             const headers = this._parseHeaders(res.responseHeaders);
-                            const rateLimitReset = parseInt(headers['x-ratelimit-reset'], 10) * 1000;
-                            const rateLimitRemaining = parseInt(headers['x-ratelimit-remaining'], 10);
-                            const retryAfterSeconds = parseInt(headers['retry-after'], 10);
-
-                            if (!isNaN(retryAfterSeconds) && retryAfterSeconds > 0) {
-                                this.next_available_request_time = responseTime + (retryAfterSeconds * 1000);
-                            } else if (!isNaN(rateLimitReset) && rateLimitRemaining === 0) {
-                                this.next_available_request_time = rateLimitReset;
-                            } else {
-                                this.next_available_request_time = responseTime + this.rate_limit_delay;
-                            }
+                            this.next_available_request_time = this._computeNextAvailableTime(headers, responseTime);
 
                             if (res.status >= 200 && res.status < 300) {
-                                resolve(JSON.parse(res.responseText));
+                                try {
+                                    resolve(JSON.parse(res.responseText));
+                                } catch (parseErr) {
+                                    const error = new Error(`Invalid JSON response from MusicBrainz API: ${parseErr.message}`);
+                                    error.status = res.status;
+                                    error.apiName = 'MusicBrainz API';
+                                    reject(error);
+                                }
                             } else if (res.status === 503) {
-                                reject(new Error('503 Service Unavailable (rate limit or server overloaded)'));
+                                const error = new Error('503 Service Unavailable (rate limit or server overloaded)');
+                                error.status = 503;
+                                error.apiName = 'MusicBrainz API';
+                                reject(error);
                             } else {
-                                const isPermanent = res.status >= 400 && res.status < 500;
+                                const isPermanent = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
                                 const error = isPermanent
                                     ? new PermanentError(`HTTP Error ${res.status}: ${res.statusText}`, res.status)
                                     : new Error(`HTTP Error ${res.status}: ${res.statusText}`);
                                 error.status = res.status;
+                                error.apiName = 'MusicBrainz API';
                                 reject(error);
                             }
                         },
@@ -227,16 +267,20 @@ class MusicBrainzAPI {
                             if (tracker) {
                                 tracker.networkDurationMs += (Date.now() - reqStartTime);
                             }
-                            this.next_available_request_time = Date.now() + 5000;
-                            reject(new Error('Network error'));
+                            const error = new Error('Network error');
+                            error.status = 0;
+                            error.apiName = 'MusicBrainz API';
+                            reject(error);
                         },
                         ontimeout: () => {
                             cleanup();
                             if (tracker) {
                                 tracker.networkDurationMs += (Date.now() - reqStartTime);
                             }
-                            this.next_available_request_time = Date.now() + 5000;
-                            reject(new Error('Request timed out'));
+                            const error = new Error('Request timed out');
+                            error.status = 408;
+                            error.apiName = 'MusicBrainz API';
+                            reject(error);
                         },
                     });
                 });
@@ -252,7 +296,6 @@ class MusicBrainzAPI {
                 }
 
                 if (tracker) {
-                    tracker.retries++;
                     tracker.errors.push(`Attempt ${i + 1}/${this.max_retries} failed: ${error.message}`);
                 }
 
@@ -272,6 +315,7 @@ class MusicBrainzAPI {
                 if (i === this.max_retries - 1) throw error;
                 const delay = this.rate_limit_delay * Math.pow(2, i);
                 if (tracker) {
+                    tracker.retries++;
                     tracker.retryBackoffWaitMs += delay;
                 }
                 await this._sleep(delay, signal);
@@ -305,8 +349,23 @@ class MusicBrainzAPI {
         const normalizedUrls = rawUrls.map(u => MusicBrainzAPI.normalizeUrl(u));
         const urlArray = isInputArray ? [...new Set(normalizedUrls)] : normalizedUrls;
 
+        const diagnostics = {
+            requests: 0,
+            retries: 0,
+            rateLimitWaitMs: 0,
+            retryBackoffWaitMs: 0,
+            networkDurationMs: 0,
+            errors: []
+        };
+        const errors = new Map();
+
         if (urlArray.length === 0) {
-            return isInputArray ? {} : null;
+            if (!isInputArray) return null;
+            const emptyResults = new Map();
+            emptyResults.diagnostics = diagnostics;
+            emptyResults.sources = new Map();
+            emptyResults.errors = errors;
+            return emptyResults;
         }
 
         const results = new Map();
@@ -320,46 +379,27 @@ class MusicBrainzAPI {
             }
         }
 
-        const diagnostics = {
-            requests: 0,
-            retries: 0,
-            rateLimitWaitMs: 0,
-            retryBackoffWaitMs: 0,
-            networkDurationMs: 0,
-            errors: []
-        };
-
         if (uncachedUrls.length > 0) {
             const urlChunks = [];
             for (let i = 0; i < uncachedUrls.length; i += this.batch_size) {
                 urlChunks.push(uncachedUrls.slice(i, i + this.batch_size));
             }
 
-            const promises = urlChunks.map(chunk =>
-                this._request('url', {
-                    resource: chunk,
-                    inc: inc.join('+')
-                }, diagnostics, signal)
-            );
-
-            // Use Promise.allSettled to ensure all batches are processed, even if some fail.
-            const settledResults = await Promise.allSettled(promises);
-
-            if (signal?.aborted) {
-                throw new DOMException('The operation was aborted', 'AbortError');
-            }
-
-            for (const r of settledResults) {
-                if (r.status === 'rejected' && r.reason?.name === 'AbortError') {
-                    throw r.reason;
+            // Process chunks sequentially to respect MusicBrainz rate limits and avoid concurrent bursts.
+            for (const chunk of urlChunks) {
+                if (signal?.aborted) {
+                    throw new DOMException('The operation was aborted', 'AbortError');
                 }
-            }
 
-            settledResults.forEach((result, index) => {
-                const chunk = urlChunks[index]; // Get the corresponding chunk of URLs for this result.
+                try {
+                    const response = await this._request('url', {
+                        resource: chunk,
+                        inc: inc.join('+')
+                    }, diagnostics, signal);
 
-                if (result.status === 'fulfilled') {
-                    const response = result.value;
+                    if (signal?.aborted) {
+                        throw new DOMException('The operation was aborted', 'AbortError');
+                    }
 
                     // The API returns a single object for a 1-item request, and an object with a `urls` array for multi-item requests.
                     if (chunk.length === 1) {
@@ -375,29 +415,36 @@ class MusicBrainzAPI {
                             results.set(url, mbData);
                         }
                     }
-                } else { // status === 'rejected'
-                    const is404 = result.reason && result.reason.status === 404;
-                    if (!is404) {
-                        console.error(`MusicBrainz API batch lookup failed for chunk starting with ${chunk[0]}`, result.reason);
+                } catch (reason) {
+                    if (reason?.name === 'AbortError' || signal?.aborted) {
+                        throw reason;
                     }
 
-                    // Only cache as null if it's a permanent error (like 404), not for network errors
-                    const isPermanent = result.reason && result.reason.name === 'PermanentError';
+                    const is404 = reason && reason.status === 404;
+                    if (!is404) {
+                        console.error(`MusicBrainz API batch lookup failed for chunk starting with ${chunk[0]}`, reason);
+                    }
+
+                    // Only cache as null if it's a permanent error (like 404), not for transient/network errors
+                    const isPermanent = reason && reason.name === 'PermanentError';
 
                     for (const url of chunk) {
                         if (isPermanent) {
                             this.cache.set(url, null);
+                        } else {
+                            errors.set(url, reason);
                         }
                         results.set(url, null);
                     }
                 }
-            });
+            }
         }
 
         results.diagnostics = diagnostics;
         results.sources = new Map(
             urlArray.map(url => [url, uncachedUrls.includes(url) ? 'network' : 'cache'])
         );
+        results.errors = errors;
 
         return isInputArray ? results : results.get(urlArray[0]);
     }
