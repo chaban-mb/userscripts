@@ -11,12 +11,14 @@
 Several icons across the Manager, Command Palette, Toolbar Strip, Folder Drawer, Popovers, and Dock still rely on OS-dependent Unicode symbols and color emojis (`⠿`, `☆`/`★`, `📁`, `⚙`, `🌐`, `✓`, `⚠`, `</>`, `×`, `?`, `⌘`, `▾`/`▸`, `←`, `↗`, `+`). On Windows in particular, Segoe UI Symbol and Segoe UI Emoji render these at mismatched weights, inconsistent baselines, and low contrast in Light theme.
 
 **Goals:**
+
 1. Replace all remaining UI icon glyphs with a single unified set of Lucide-style `currentColor` stroke SVGs constructed exclusively via `doc.createElementNS('http://www.w3.org/2000/svg', ...)` (zero `innerHTML`, 100% CSP & TrustedHTML safe).
 2. Standardize visual weight (`viewBox="0 0 16 16"`, `stroke-width="1.5–1.8"`, `stroke-linecap="round"`, `stroke-linejoin="round"`), sizing (`12px–14px`), and Light/Dark contrast across every surface.
 3. Add consistent, lightweight CSS hover/active micro-interactions (`prefers-reduced-motion`-safe) for every interactive icon.
 4. Preserve semantic `data-action`, `title`, and `aria-label` attributes so keyboard, screen-reader, unit-test, and Chrome E2E ergonomics improve rather than regress.
 
 **Non-Goals:**
+
 - Do not modify the existing Bookmark Bolt SVG (`createBookmarkBoltSvg`) on the floating Dock handle.
 - Do not replace inline prose characters in keyboard hints (e.g. `↑/↓ navigate • Enter run`).
 
@@ -35,7 +37,7 @@ Extend `createActionIconSvg(doc, kind, opts)` in `lib/BookmarkletToolbarUI.js` i
 ## 3. Complete 17-Icon Catalog & Surface Inventory
 
 | # | Icon Key | Replaces | Status | Default Size | Surfaces |
-|---|----------|----------|--------|--------------|----------|
+| --- | ---------- | ---------- | -------- | -------------- | ---------- |
 | 1 | `edit` | `✎` | Landed (`3d85b8c`) | `14px` | Local script card edit button |
 | 2 | `trash` | `🗑` | Landed (`3d85b8c`) | `14px` | Local card delete, removed pack card delete, folder drawer delete |
 | 3 | `info` | `ⓘ` | Landed (`3d85b8c`) | `14px` | Library card details button, pack section header details button |
@@ -64,7 +66,7 @@ Extend `createActionIconSvg(doc, kind, opts)` in `lib/BookmarkletToolbarUI.js` i
 All transitions are fast (`120ms–220ms ease`) and respect `@media (prefers-reduced-motion: reduce)` by disabling `transform` transitions while preserving color/border state changes.
 
 | Control / Icon | Resting | Hover | Active / Open / Toggled |
-|----------------|---------|-------|-------------------------|
+| ---------------- | --------- | ------- | ------------------------- |
 | **Star (`.bt-star-btn`)** | `color: var(--bt-muted)`, `fill: rgba(251, 191, 36, 0)` (transparent so CSS interpolates smoothly instead of snapping from `none`) | `color: #fbbf24`, `fill: rgba(251, 191, 36, 0.22)`, `<svg>` `transform: scale(1.1)` (`transform-origin: center`) | `.bt-star-active`: `color: #fbbf24`, `fill: rgba(245, 158, 11, 1)` (dark: `rgba(251, 191, 36, 1)`); hover deepens + `<svg>` `scale(1.1)` |
 | **Trash (`.bt-mini-btn-danger`)** | `color: var(--bt-fg)`, `border: var(--bt-border)` | `color: var(--bt-danger)`, `border-color: var(--bt-danger)`, `background: rgba(239, 68, 68, 0.1)` (dark: `rgba(248, 113, 113, 0.16)`) | — |
 | **Info / Edit (`.bt-mini-btn`)** | `color: var(--bt-fg)`, `border: var(--bt-border)` | `color: var(--bt-primary)`, `border-color: var(--bt-primary)`, `background: var(--bt-hover-bg)` | `.bt-mini-btn-active`: `color: var(--bt-primary)`, `border-color: var(--bt-primary)`, `background: rgba(124, 58, 237, 0.1)` (dark: `rgba(139, 92, 246, 0.18)`) |
@@ -103,4 +105,3 @@ To make relabeling equally accessible on desktop and mobile touchscreens without
 4. **Helper Copy:**
    - Folder drawer help text: `"Double-click chip to rename"`.
    - Manager header subtitle: plain concise text without legacy Unicode emojis (`"Drag scripts by their handle into Toolbar or Folders, or star a card to pin."`).
-

@@ -32,11 +32,13 @@
 ### Task 1: Pack `author` Support & Unified Search Registry in Core + Packs
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarPacks.js:10-20`
 - Modify: `lib/BookmarkletToolbarCore.js:272-380, 995-1015, 1440-1490`
 - Test: `tests/test_bookmarklet_toolbar_core.js`
 
 **Interfaces:**
+
 - Consumes: `Core.getPlacement(layout, scriptId)`, `Core.scriptMatchesUrl(script, url)`.
 - Produces:
   - `Core.SEARCH_NAMESPACES` (frozen array of `{ scope, prefix, aliases, surfaces, chipScope, example, description }`)
@@ -49,6 +51,7 @@
 - [ ] **Step 1: Write failing tests in `tests/test_bookmarklet_toolbar_core.js`**
 
 Add a test covering:
+
 - `Core.SEARCH_NAMESPACES` is frozen and `Core.getSearchNamespaces('manager')` / `Core.getSearchNamespaces('palette')` return the spec's exact prefixes (`pack:`, `author:`, `folder:`, `match:`, `local:`, `pinned:`, `unplaced:` for manager; `local:`, `pack:`, `author:`, `folder:`, `match:`, `scripts:`, `recent:`, `commands:`, `settings:` for palette).
 - `Core.parseSearchQuery` resolves aliases (`packs:`, `folders:`, `set:`, `cmd:`, `actions:`, `script:`), maps palette script namespaces (`pack:`, `author:`, `folder:`, `match:`, `local:`, `recent:`, `scripts:`) to `chipScope: 'scripts'`, and maps manager `pack:`/`author:`/`match:` to `chipScope: 'all'`.
 - `Core.stripSearchPrefix('folder: Edit', 'manager') === 'Edit'` and `Core.stripSearchPrefix('settings: dock', 'palette') === 'dock'`.
@@ -84,10 +87,12 @@ git commit -m "feat(bookmarklet-toolbar): add pack author metadata and unified s
 ### Task 2: Grouped Sticky Library Sections, Orthogonal Site Pill, Uniform Cards & `?` Search Help
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js` (Manager CSS, `buildOverlaySkeleton` Manager Library header/chips/help, `renderManagerView` grouped sections & single-row cards, popover builder)
 - Test: `tests/test_bookmarklet_toolbar_ui.js`
 
 **Interfaces:**
+
 - Consumes: `Core.getSearchNamespaces('manager')`, `Core.parseSearchQuery(raw, 'manager')`, `Core.stripSearchPrefix(raw, 'manager')`, `Core.matchesScriptSearch(script, parsed, { packs, layout })`.
 - Produces:
   - Sticky section containers `<section class="bt-lib-group">` with `.bt-group-hdr` (`position: sticky; top: 0`) and `.bt-group-grid` (`repeat(2, minmax(0, 1fr))`, `align-items: start`, 1-col on `<= 640px`).
@@ -135,10 +140,12 @@ git commit -m "feat(bookmarklet-toolbar): add sticky grouped Manager sections, f
 ### Task 3: Command Palette Unified Search Parity, `?` Help Popover & `Escape` Popover Tier
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js` (`renderPaletteView`, `#palette-search-help`, `handleKeydown` Escape hierarchy)
 - Test: `tests/test_bookmarklet_toolbar_ui.js`
 
 **Interfaces:**
+
 - Consumes: `Core.getSearchNamespaces('palette')`, `Core.parseSearchQuery(raw, 'palette')`, `Core.stripSearchPrefix(raw, 'palette')`, `Core.matchesScriptSearch(script, parsed, { packs, layout })`, and `renderSearchHelpPopover` from Task 2.
 - Produces:
   - Command Palette `#palette-search-help` (`?` button in search row, hidden inside sub-views) populated from `Core.getSearchNamespaces('palette')`.
@@ -147,6 +154,7 @@ git commit -m "feat(bookmarklet-toolbar): add sticky grouped Manager sections, f
 - [ ] **Step 1: Write failing tests in `tests/test_bookmarklet_toolbar_ui.js`**
 
 Add a test verifying:
+
 - Command Palette matches scripts by `label`, custom toolbar `label`, `id`, `pack:`, `author:`, `folder:`, and `match:`, mapping those script namespaces to the existing `Scripts` chip while keeping `#palette-chips` (`All | Scripts | Commands | Settings`) unchanged.
 - Clicking `#palette-search-help` displays every prefix from `Core.getSearchNamespaces('palette')` (drift test), hides inside sub-views, and clicking an example inserts it into `#palette-search` (respecting touch focus guard, Review Focus #4).
 - Pressing `Escape` while a Manager `ⓘ` popover or `?` search-help popover is open closes **only** that popover and keeps Manager/Palette open (Review Focus #2).
@@ -179,11 +187,13 @@ git commit -m "feat(bookmarklet-toolbar): unify Command Palette search namespace
 ### Task 4: Option A Read-Only Pack Code Viewer (`</> View code`), `dist/` Build & Headless Chrome E2E
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js` (pack script `ⓘ` popover actions + read-only mode on `#editor-backdrop`)
 - Test: `tests/test_bookmarklet_toolbar_ui.js`
 - Test: `tests/test_bookmarklet_toolbar_chrome_e2e.mjs`
 
 **Interfaces:**
+
 - Consumes: existing `#editor-backdrop` DOM (`editorTitle`, `edName`, `edDesc`, `edMatch`, `edCode`), `Core.convertRemovedPackScriptToLocal`, and `showToast`.
 - Produces:
   - `openReadOnlyPackCodeModal(script)` setting `state.editorReadOnly = true`, `readOnly = true` on all inputs, hiding `Save`, and showing `Copy code` + `Duplicate as Local` (or `Convert to Local` when `script.removed`).
@@ -216,12 +226,14 @@ Expected: FAIL on `</> View code` / read-only editor assertions.
 - [ ] **Step 4: Build `dist/` and run full verification suite**
 
 Run inside `.worktrees/manager-overhaul`:
+
 ```powershell
 python tools/build_dist.py
 node --test tests/test_bookmarklet_toolbar_core.js tests/test_bookmarklet_toolbar_adapters.js tests/test_bookmarklet_toolbar_ui.js tests/test_site_bookmarklet_toolbar_entry.js
 pytest -p no:pytest-qt tests/test_build_dist_sync.py
 node --test tests/test_bookmarklet_toolbar_chrome_e2e.mjs
 ```
+
 Expected: All unit tests, `8/8` `pytest` sync tests, and `2/2` Headless Chrome E2E tests pass with 0 failures.
 
 - [ ] **Step 5: Commit**

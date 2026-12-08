@@ -31,10 +31,12 @@
 ### Task 1: In-Place Settings, Return Snapshot, Click-Sync, Touch Focus Guard & Signal Badges
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js:2494-2548, 3863-3950, 5094-5596, 6842-6864`
 - Test: `tests/test_bookmarklet_toolbar_ui.js:3545-3669`
 
 **Interfaces:**
+
 - Consumes: `overlayEls.paletteBackdrop`, `overlayEls.paletteSearch`, `overlayEls.paletteList`, `overlayEls.paletteHint` (newly wired ref from `buildOverlaySkeleton`).
 - Produces (internal to `createToolbarUI` closure in `lib/BookmarkletToolbarUI.js`):
   - State fields: `state.paletteReturnState` (`{ entryId, index, query, scrollTop } | null`), `pendingPaletteScrollTop` (`number | null`), `lastPaletteTouchAt` (`number`).
@@ -47,6 +49,7 @@
 - [ ] **Step 1: Write failing unit tests in `tests/test_bookmarklet_toolbar_ui.js`**
 
 Add assertions covering Goals 1, 2, 3 (click-sync, desktop re-focus, touch non-focus), and Review Focus #1, #3, #4 inside a dedicated test (`'Command Palette keeps settings open in place, restores sub-menu entry point, omits noisy sub-menu badges, and respects touch focus guard'`) and update existing sub-menu expectations in `tests/test_bookmarklet_toolbar_ui.js:3623-3661`:
+
 - Track `paletteSearch.focus` calls (`focusCount`) via wrapper on `overlayRoot.getElementById('palette-search')`.
 - Test clicking `toggle-default-visible` and `toggle-folder-hover`: `paletteBackdrop` stays visible (`!classList.contains('hidden')`), clicked row gains `.bt-palette-item-active`, badge updates (`Shown` -> `Hidden`, `Off` -> `On`), `scrollTop` stays preserved (e.g. `120`), and desktop `focus` was called.
 - Test entering `sub-dock-orientation` while root `paletteSearch.value = 'dock'` and `paletteList.scrollTop = 96`:
@@ -91,10 +94,12 @@ git commit -m "feat(bookmarklet-toolbar): keep Command Palette open on settings,
 ### Task 2: Root Section Labels, Signal Badges, Colon Namespaces & Synced Filter Chips
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js:1726-1818, 3844-3917, 5268-5596`
 - Test: `tests/test_bookmarklet_toolbar_ui.js:843-892, 3545-3669`
 
 **Interfaces:**
+
 - Consumes: Task 1's `state.paletteReturnState`, `pendingPaletteScrollTop`, `focusPaletteSearchIfDesktop()`, `isPaletteTouchInteraction()`, and `badge: null` support.
 - Produces:
   - Pure helper `parsePaletteQuery(rawQuery) -> { scope: 'all' | 'scripts' | 'recent' | 'local' | 'commands' | 'settings', term: string }`:
@@ -144,12 +149,14 @@ git commit -m "feat(bookmarklet-toolbar): add colon search namespaces, synced fi
 ### Task 3: KISS Keyboard Navigation (`PageUp`/`PageDown`/`Home`/`End`), Scroll Prevention, Chrome E2E & `dist/` Rebuild
 
 **Files:**
+
 - Modify: `lib/BookmarkletToolbarUI.js:3917-3950, 4800-4862`
 - Modify: `tests/test_bookmarklet_toolbar_ui.js`
 - Modify: `tests/test_bookmarklet_toolbar_chrome_e2e.mjs`
 - Rebuild: `dist/` (via `python tools/build_dist.py`, verified synced)
 
 **Interfaces:**
+
 - Consumes: Task 1 & 2 palette UI (`overlayEls.paletteList`, `overlayEls.paletteSearch`, `state.paletteItems`, `state.paletteIndex`).
 - Produces:
   - Helper `handlePaletteNavigationKey(e) -> boolean`:
@@ -184,9 +191,11 @@ Wire `handlePaletteNavigationKey(e)` into `paletteSearch` `keydown` and `handleK
 - [ ] **Step 4: Rebuild `dist/` & run full verification suite**
 
 Run:
+
 ```powershell
 python tools/build_dist.py; node --test tests/test_bookmarklet_toolbar_core.js tests/test_bookmarklet_toolbar_adapters.js tests/test_bookmarklet_toolbar_ui.js tests/test_site_bookmarklet_toolbar_entry.js; pytest -p no:pytest-qt tests/test_build_dist_sync.py; node --test tests/test_bookmarklet_toolbar_chrome_e2e.mjs
 ```
+
 Expected: ALL pass (`build_dist.py` exit 0, all JS unit suites pass, `8/8` pytest sync pass, `2/2` Chrome E2E pass).
 
 - [ ] **Step 5: Commit Task 3**

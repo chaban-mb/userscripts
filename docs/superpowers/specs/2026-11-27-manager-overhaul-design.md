@@ -11,6 +11,7 @@
 The Bookmarklet Manager's Library grid currently repeats a truncated `MusicBrainz Bookmar...` badge on every pack card even though pack metadata is already shown at the top of the Library. Combined with a 2-column grid and inline floating controls, long script titles truncate aggressively and look identical across sibling scripts (`Convert supported artist URLs t...`, `Open current page in Harmony ...`, `Open current artist page in SA...`).
 
 Additionally:
+
 - Manager search only indexes `name`, `description`, `packId`/`pack.name`, and `match` — missing script `label` (and custom toolbar labels), `id`, placed `folder` name, and pack `author`.
 - Command Palette search and Manager search do not share a unified namespace parser or searchable-field definition, risking drift between surfaces and documentation.
 
@@ -19,6 +20,7 @@ Additionally:
 ## 2. Goals & Non-Goals
 
 ### Goals
+
 1. **Grouped Library Sections with Pack Headers:** Group Library cards under clear section headers (`Local Scripts` first when non-empty, followed by installed packs sorted alphabetically by display name). Move pack metadata (`name`, `v<version>`, `by <author>`, filtered count, and `ⓘ` pack info popover) into each pack's section header and remove repetitive per-card source/pack badges.
 2. **Cleaner Card Layout:** Preserve the 2-column desktop grid (collapsing to 1 column on mobile) while right-aligning card metadata/actions (`📁 Folder`, `✎`, `🗑`, `ⓘ`) so script titles receive maximum horizontal width with single-line ellipsis + hover tooltip.
 3. **Pack `author` Metadata:** Add optional `author` support to bundled packs (`"author": "chaban"` in `BookmarkletToolbarPacks.js`) and preserve/backfill it in `BookmarkletToolbarCore.js`.
@@ -27,6 +29,7 @@ Additionally:
 6. **Read-Only Pack Code Inspection & Forking (Option A):** Allow users to inspect bundled pack script source code and duplicate any pack script into a customizable Local Script via the existing `ⓘ` info popover and read-only Script Editor modal without adding extra buttons to every card.
 
 ### Non-Goals
+
 - Changing Toolbar drag-and-drop semantics, folder drawer mechanics, or export/import JSON schema version (`schemaVersion: 1` remains compatible; optional `author` is additive).
 - Adding multi-pack installation UI or remote pack fetching (the grouped header design prepares for multiple packs without adding remote management now).
 
@@ -35,6 +38,7 @@ Additionally:
 ## 3. UI & Layout Design
 
 ### 3.1 Library Header & Filter Chips
+
 - **Top row:** `LIBRARY` label, expanded search input (`placeholder: "Search name, label, id, @match, folder:, pack:, author:…"`), and compact **`?`** search-syntax help button.
   - The standalone `Pack v2026.11.19 ⓘ` pill is removed from the top bar because pack details now live in each pack's section header.
 - **Filter chips row (`#mgr-chips`):** Compact pill buttons with live counts (computed after the `This site only` toggle and before text/chip filtering so `All (N)` always equals the sum of visible section counts):
@@ -44,6 +48,7 @@ Additionally:
   - Chip clicks and `?` help example clicks use the same touch `pointerdown` focus guard (`pointerType === 'touch'`, `< 700ms`) so mobile taps never pop up the virtual keyboard.
 
 ### 3.2 Grouped Section Headers (Sticky)
+
 - **Order:**
   1. `Local Scripts` (omitted when 0 local scripts match) — subtitle `Custom bookmarklets`, live count pill.
   2. Installed packs sorted alphabetically by `pack.name || pack.id` (each omitted when 0 scripts in that pack match) — title `pack.name`, meta `v<version> · by <author>` (omitting missing parts cleanly), live count pill, and clickable **`ⓘ`** pack info button opening the pack details popover (name, id, version, author, description, clickable homepage link).
@@ -53,6 +58,7 @@ Additionally:
   - A 2-column desktop card grid (`.bt-group-grid`: `repeat(2, minmax(0, 1fr))`, `align-items: start`), collapsing to 1 column on mobile (`<= 640px`).
 
 ### 3.3 Library Cards & Orphaned/Removed Pack Scripts
+
 - Every card occupies a **strictly single-row**, uniform-height grid cell:
   - Left: drag grip (`⋮⋮`), pin toggle (`★`/`☆`), single-line ellipsis title (`flex: 1 1 auto; min-width: 0`).
   - Right (aligned container): optional `📁 <Folder>` badge (clicking selects that folder in the sticky drawer), `✎` + `🗑` buttons (local scripts) or `🗑` remove button (orphaned/removed pack scripts), and `ⓘ` script info button (popover shows full name, description, `id`, `label`, and `@match` patterns).
@@ -61,6 +67,7 @@ Additionally:
   - **Hover truncation tooltip:** Preserves the existing instant hover tooltip showing the full untruncated title whenever `title.scrollWidth > title.clientWidth`, automatically suppressed while any popover or drag is active.
 
 ### 3.4 Read-Only Pack Code Viewer & Duplicate/Convert as Local (Option A)
+
 - Inside a pack script's `ⓘ` info popover, add a compact action row with **`</> View code`** and **`Duplicate as Local`** (or **`Convert to Local`** when `removed: true`). Local scripts already have `✎` on the card and do not show these actions.
 - Clicking **`</> View code`** closes the popover and opens the existing Script Editor modal (`#editor-backdrop`) in **read-only mode**:
   - Header shows the script title and close button (no redundant `Read-only (Pack)` pill).
@@ -70,6 +77,7 @@ Additionally:
 - Reopening the Editor modal for a normal Local Script or `+ New Local Script` resets `readOnly = false` and restores the standard `Save` footer cleanly.
 
 ### 3.5 Escape Key Hierarchy for Popovers
+
 - Pressing `Escape` while a script `ⓘ` popover, pack `ⓘ` popover, or `?` search-help popover is open closes **only that popover** (stopping propagation) without dismissing the underlying Manager modal or Command Palette.
 
 ---
@@ -77,7 +85,9 @@ Additionally:
 ## 4. Unified Search Registry & Drift-Free Docs (`BookmarkletToolbarCore.js`)
 
 ### 4.1 Declarative `SEARCH_NAMESPACES` Registry
+
 `BookmarkletToolbarCore.js` exports a frozen `SEARCH_NAMESPACES` array where each entry defines:
+
 - `scope`: canonical scope key
 - `prefix`: canonical display prefix (e.g. `'pack:'`)
 - `aliases`: accepted prefix names without colon (e.g. `['pack', 'packs']`)
@@ -101,6 +111,7 @@ Additionally:
 | `settings:` | `settings`, `setting`, `set` | Palette | Palette `Settings` section + direct-search options |
 
 ### 4.2 Shared Parser & Matcher Helpers
+
 - `Core.getSearchNamespaces(surface)`: returns registry entries enabled for `'manager'` or `'palette'`.
 - `Core.parseSearchQuery(rawQuery, surface)`: dynamically builds/uses the prefix matcher from `getSearchNamespaces(surface)` and returns `{ scope, prefix, term, chipScope }`.
 - `Core.stripSearchPrefix(rawQuery, surface)`: strips any recognized prefix for `surface` cleanly (used by filter chips in both Manager and Palette).
@@ -108,6 +119,7 @@ Additionally:
   - `script.id`, `script.name`, `script.label`, custom `placedLabel` (from `layout`), `script.description`, `script.match[]`, `placedFolderName`, `script.source`, and pack `id` / `name` / `author` / `description`.
 
 ### 4.3 Drift-Free In-UI Help Popover
+
 - Both Manager (next to `#mgr-search`) and Command Palette (compact `?` icon button in search row or footer) provide a lightweight **`?`** button that toggles a fixed, viewport-clamped help popover built purely with DOM nodes (CSP / Trusted Types safe, zero `innerHTML`).
 - Its rows are generated directly by iterating `Core.getSearchNamespaces(surface)`, guaranteeing the UI docs always list the exact prefixes, aliases, and examples supported by `Core.parseSearchQuery`.
 - Clicking an example inside the `?` popover can optionally insert that prefix into the search box and close the popover.
