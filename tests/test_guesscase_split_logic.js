@@ -32,7 +32,8 @@ const hookText = `
         repairFeatBoundary,
         transformEntityTitleAndCredits,
         syncTrackCreditsToRelease,
-        removeArtistFromTitle
+        removeArtistFromTitle,
+        setInputValue
     };
 `;
 code = code.replace(/\n\s*\}\)\(\);\s*$/, `\n${hookText}\n})();`);
@@ -2733,6 +2734,284 @@ runTestCase('68. [Regression] Release title updated via synthetic change (Apollo
 }, () => {
     assert.strictEqual(this.finalValue, 'POP LIFE!', 'Synthetic committed change must not be reverted on mouseleave');
     assert.strictEqual(this.hasPreviewClass, false, 'Preview class must be cleared after committed change');
+});
+
+runTestCase('69. [Regression] setInputValue must not corrupt document.activeElement via execCommand when target input cannot receive focus (e.g. Apollo hidden #artist-credit-editor)', () => {
+    const originalActiveElement = domMock.activeElement;
+    const originalExecCommand = domMock.execCommand;
+    const originalHTMLInputElement = windowMock.HTMLInputElement;
+    const originalHTMLTextAreaElement = windowMock.HTMLTextAreaElement;
+
+    try {
+        function MockHTMLInputElement() {}
+        Object.defineProperty(MockHTMLInputElement.prototype, 'value', {
+            get() { return this._value; },
+            set(v) {
+                if (!(this instanceof MockHTMLInputElement)) throw new TypeError('Illegal invocation');
+                this._value = v;
+            },
+            configurable: true,
+        });
+        function MockHTMLTextAreaElement() {}
+        Object.defineProperty(MockHTMLTextAreaElement.prototype, 'value', {
+            get() { return this._value; },
+            set(v) {
+                if (!(this instanceof MockHTMLTextAreaElement)) throw new TypeError('Illegal invocation');
+                this._value = v;
+            },
+            configurable: true,
+        });
+        windowMock.HTMLInputElement = MockHTMLInputElement;
+        windowMock.HTMLTextAreaElement = MockHTMLTextAreaElement;
+
+        const nameInput = new MockHTMLInputElement();
+        nameInput.tagName = 'INPUT';
+        nameInput._value = 'NIGHTMARE 34 & KING VIRUS ONE - WAHNSINNIGE BRÜDER | (Prod. by Folta, Animam, Pavel A. & Marcus H.)';
+        nameInput.selectionStart = 19; // Caret after "NIGHTMARE 34 & KING"
+
+        const hiddenArtistInput = new MockHTMLInputElement();
+        hiddenArtistInput.tagName = 'INPUT';
+        hiddenArtistInput._value = '';
+        hiddenArtistInput.focus = () => {
+            // Simulates display:none input: focus() silently fails, document.activeElement stays on nameInput
+        };
+        hiddenArtistInput.setSelectionRange = () => {};
+        hiddenArtistInput.events = [];
+        hiddenArtistInput.dispatchEvent = (ev) => hiddenArtistInput.events.push(ev.type);
+
+        domMock.activeElement = nameInput;
+        let execCommandCalls = 0;
+        domMock.execCommand = (cmd, _showUI, val) => {
+            execCommandCalls++;
+            if (cmd === 'insertText' && domMock.activeElement) {
+                const el = domMock.activeElement;
+                const pos = el.selectionStart ?? el._value.length;
+                el._value = el._value.slice(0, pos) + val + el._value.slice(pos);
+                return true;
+            }
+            return false;
+        };
+
+        lib.setInputValue(hiddenArtistInput, 'Nightmare&Virus');
+
+        this.nameValue = nameInput.value;
+        this.hiddenArtistValue = hiddenArtistInput.value;
+        this.hiddenArtistEvents = hiddenArtistInput.events;
+        this.execCommandCalls = execCommandCalls;
+    } finally {
+        domMock.activeElement = originalActiveElement;
+        domMock.execCommand = originalExecCommand;
+        windowMock.HTMLInputElement = originalHTMLInputElement;
+        windowMock.HTMLTextAreaElement = originalHTMLTextAreaElement;
+    }
+}, () => {
+    assert.strictEqual(this.nameValue, 'NIGHTMARE 34 & KING VIRUS ONE - WAHNSINNIGE BRÜDER | (Prod. by Folta, Animam, Pavel A. & Marcus H.)', 'Focused name input must NOT be corrupted by hidden input sync');
+    assert.strictEqual(this.hiddenArtistValue, 'Nightmare&Virus', 'Hidden input value must still be updated via native HTMLInputElement setter');
+    assert.strictEqual(this.execCommandCalls, 0, 'execCommand must not run when target element did not receive focus');
+    assert.deepStrictEqual(this.hiddenArtistEvents, ['input', 'change'], 'Fallback setter must dispatch input and change events');
+});
+
+runTestCase('70. [Regression] Standalone recording Guess feat. with Apollo hidden #artist-credit-editor must stay idempotent across repeated clicks', () => {
+    const originalSetTimeout = context.setTimeout;
+    const originalMB = windowMock.MB;
+    const originalGetElementById = domMock.getElementById;
+    const originalActiveElement = domMock.activeElement;
+    const originalExecCommand = domMock.execCommand;
+    const queuedTimers = [];
+    context.setTimeout = (cb) => { queuedTimers.push(cb); };
+    const flushTimers = () => {
+        while (queuedTimers.length) {
+            const cb = queuedTimers.shift();
+            cb();
+        }
+    };
+
+    try {
+        const initialTitle = 'NIGHTMARE 34 & KING VIRUS ONE - WAHNSINNIGE BRÜDER | (Prod. by Folta, Animam, Pavel A. & Marcus H.)';
+        const nameInput = {
+            tagName: 'INPUT',
+            name: 'edit-recording.name',
+            value: initialTitle,
+            focus: () => { domMock.activeElement = nameInput; },
+            setSelectionRange: () => {},
+            dispatchEvent: () => {},
+        };
+        const hiddenSingleArtistInput = {
+            tagName: 'INPUT',
+            id: 'ac-source-single-artist',
+            value: '',
+            focus: () => { /* display:none in Apollo — cannot receive focus */ },
+            setSelectionRange: () => {},
+            dispatchEvent: () => {},
+        };
+
+        domMock.getElementById = (id) => (id === 'ac-source-single-artist' ? hiddenSingleArtistInput : null);
+        domMock.activeElement = nameInput;
+        domMock.execCommand = (cmd, _showUI, val) => {
+            if (cmd === 'insertText' && domMock.activeElement) {
+                domMock.activeElement.value += val;
+                return true;
+            }
+            return false;
+        };
+
+        let acWriteCount = 0;
+        let currentAC = { names: [{ name: 'Nightmare&Virus', joinPhrase: '', artist: null }] };
+        let currentName = initialTitle;
+        const sourceEntity = {
+            name: (v) => {
+                if (arguments.length > 0) currentName = v;
+                return currentName;
+            },
+            artistCredit: (v) => {
+                if (v !== undefined) {
+                    acWriteCount++;
+                    currentAC = v;
+                }
+                return currentAC;
+            },
+        };
+        windowMock.MB = {
+            getSourceEntityInstance: () => sourceEntity,
+        };
+
+        const clickListeners = [];
+        const button = {
+            dataset: {},
+            closest: (sel) => (sel === '.row, td' ? { querySelector: () => nameInput } : null),
+            addEventListener: (type, fn) => {
+                if (type === 'click') clickListeners.push(fn);
+            },
+        };
+
+        lib.enhanceReleaseGuessFeat(button);
+
+        // Click "Guess feat. artists" 3 times while nameInput holds focus
+        for (let i = 0; i < 3; i++) {
+            for (const fn of clickListeners) fn({ type: 'click' });
+            flushTimers();
+        }
+
+        this.finalTitle = nameInput.value;
+        this.finalACNames = currentAC.names.map(n => n.name);
+        this.acWriteCount = acWriteCount;
+    } finally {
+        context.setTimeout = originalSetTimeout;
+        windowMock.MB = originalMB;
+        domMock.getElementById = originalGetElementById;
+        domMock.activeElement = originalActiveElement;
+        domMock.execCommand = originalExecCommand;
+    }
+}, () => {
+    assert.strictEqual(this.finalTitle, 'NIGHTMARE 34 & KING VIRUS ONE - WAHNSINNIGE BRÜDER | (Prod. by Folta, Animam, Pavel A. & Marcus H.)', 'Title must remain intact after 3 clicks');
+    assert.deepStrictEqual(this.finalACNames, ['Nightmare&Virus'], 'Artist credits must remain unchanged after 3 clicks');
+    assert.strictEqual(this.acWriteCount, 0, 'artistCredit observable must not be rewritten when unchanged');
+});
+
+runTestCase('71. [Regression] Standalone recording Guess feat. with actual feat. extraction must not corrupt focused name input when Apollo hides #artist-credit-editor', () => {
+    const originalSetTimeout = context.setTimeout;
+    const originalMB = windowMock.MB;
+    const originalGetElementById = domMock.getElementById;
+    const originalActiveElement = domMock.activeElement;
+    const originalExecCommand = domMock.execCommand;
+    const queuedTimers = [];
+    context.setTimeout = (cb) => { queuedTimers.push(cb); };
+    const flushTimers = () => {
+        while (queuedTimers.length) {
+            const cb = queuedTimers.shift();
+            cb();
+        }
+    };
+
+    try {
+        const nameInput = {
+            tagName: 'INPUT',
+            name: 'edit-recording.name',
+            value: 'Break The Chains (feat. Re.may)',
+            focus: () => { domMock.activeElement = nameInput; },
+            setSelectionRange: () => {},
+            dispatchEvent: () => {},
+        };
+        const hiddenArtist0 = {
+            tagName: 'INPUT',
+            id: 'ac-source-artist-0',
+            value: '',
+            focus: () => { /* display:none in Apollo */ },
+            setSelectionRange: () => {},
+            dispatchEvent: () => {},
+        };
+        const hiddenArtist1 = {
+            tagName: 'INPUT',
+            id: 'ac-source-artist-1',
+            value: '',
+            focus: () => { /* display:none in Apollo */ },
+            setSelectionRange: () => {},
+            dispatchEvent: () => {},
+        };
+
+        domMock.getElementById = (id) => {
+            if (id === 'ac-source-artist-0') return hiddenArtist0;
+            if (id === 'ac-source-artist-1') return hiddenArtist1;
+            return null;
+        };
+        domMock.activeElement = nameInput;
+        domMock.execCommand = (cmd, _showUI, val) => {
+            if (cmd === 'insertText' && domMock.activeElement) {
+                if (domMock.activeElement === nameInput && val === 'Break The Chains') {
+                    nameInput.value = val;
+                    return true;
+                }
+                domMock.activeElement.value += val;
+                return true;
+            }
+            return false;
+        };
+
+        let currentAC = { names: [{ name: 'DJMAX ARCHIVE', joinPhrase: '', artist: null }] };
+        let currentName = nameInput.value;
+        const sourceEntity = {
+            name: (v) => {
+                if (v !== undefined) currentName = v;
+                return currentName;
+            },
+            artistCredit: (v) => {
+                if (v !== undefined) currentAC = v;
+                return currentAC;
+            },
+        };
+        windowMock.MB = {
+            getSourceEntityInstance: () => sourceEntity,
+        };
+
+        const clickListeners = [];
+        const button = {
+            dataset: {},
+            closest: (sel) => (sel === '.row, td' ? { querySelector: () => nameInput } : null),
+            addEventListener: (type, fn) => {
+                if (type === 'click') clickListeners.push(fn);
+            },
+        };
+
+        lib.enhanceReleaseGuessFeat(button);
+        for (const fn of clickListeners) fn({ type: 'click' });
+        flushTimers();
+
+        this.finalTitle = nameInput.value;
+        this.finalAC = currentAC.names.map(n => `${n.name}${n.joinPhrase}`).join('');
+        this.hidden0 = hiddenArtist0.value;
+        this.hidden1 = hiddenArtist1.value;
+    } finally {
+        context.setTimeout = originalSetTimeout;
+        windowMock.MB = originalMB;
+        domMock.getElementById = originalGetElementById;
+        domMock.activeElement = originalActiveElement;
+        domMock.execCommand = originalExecCommand;
+    }
+}, () => {
+    assert.strictEqual(this.finalTitle, 'Break The Chains', 'Title must be cleaned without artist names injected from hidden sync');
+    assert.strictEqual(this.finalAC, 'DJMAX ARCHIVE feat. Re.may', 'Artist credit must include extracted featured artist');
+    assert.strictEqual(this.hidden0, 'DJMAX ARCHIVE', 'Hidden artist 0 input must still sync');
+    assert.strictEqual(this.hidden1, 'Re.may', 'Hidden artist 1 input must still sync');
 });
 
 if (!isVerbose) process.stdout.write('\n\n');
