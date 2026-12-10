@@ -773,14 +773,18 @@
         let ok = false;
         try {
             element.focus();
-            element.setSelectionRange(0, element.value.length);
-            ok = value ? document.execCommand('insertText', false, value)
-                : document.execCommand('delete', false, null);
-            if (ok && element.value !== value) ok = false;
+            if (document.activeElement === element) {
+                element.setSelectionRange(0, element.value.length);
+                ok = value ? document.execCommand('insertText', false, value)
+                    : document.execCommand('delete', false, null);
+                if (ok && element.value !== value) ok = false;
+            }
         } catch (e) { ok = false; }
         if (!ok) {
-            const descriptor = (window.HTMLTextAreaElement && Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value'))
-                || (window.HTMLInputElement && Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value'));
+            const proto = element.tagName === 'TEXTAREA'
+                ? window.HTMLTextAreaElement?.prototype
+                : window.HTMLInputElement?.prototype;
+            const descriptor = proto && Object.getOwnPropertyDescriptor(proto, 'value');
             if (descriptor?.set) {
                 descriptor.set.call(element, value);
             } else {
@@ -1740,11 +1744,18 @@
         }
 
         // --- Stage 5: Final Title Assembly ---
-        if (finalTitle !== title || (currentAC && acNames && JSON.stringify(currentAC) !== JSON.stringify(acNames))) {
+        const acChanged = Boolean(
+            currentAC && (!acNames || JSON.stringify(currentAC) !== JSON.stringify(acNames))
+        );
+        if (finalTitle !== title || acChanged) {
             modified = true;
         }
 
-        return { finalTitle, updatedACNames: currentAC, modified };
+        return {
+            finalTitle,
+            updatedACNames: acChanged ? currentAC : acNames,
+            modified
+        };
     }
 
     /**
