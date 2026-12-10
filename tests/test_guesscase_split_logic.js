@@ -3014,6 +3014,239 @@ runTestCase('71. [Regression] Standalone recording Guess feat. with actual feat.
     assert.strictEqual(this.hidden1, 'Re.may', 'Hidden artist 1 input must still sync');
 });
 
+runTestCase('72. [Regression] Standalone recording with Apollo active uses cleared/pasted Apollo riArt instead of stale native artistCredit', () => {
+    const originalSetTimeout = context.setTimeout;
+    const originalMB = windowMock.MB;
+    const originalApollo = windowMock.__apolloEditor;
+    const queuedTimers = [];
+    context.setTimeout = (cb) => { queuedTimers.push(cb); };
+    const flushTimers = () => {
+        while (queuedTimers.length) {
+            const cb = queuedTimers.shift();
+            cb();
+        }
+    };
+
+    try {
+        const initialTitle = 'NIGHTMARE 34 & KING VIRUS ONE - WAHNSINNIGE BRÜDER | (Prod. by Folta, Animam, Pavel A. & Marcus H.)';
+        const nameInput = {
+            tagName: 'INPUT',
+            name: 'edit-recording.name',
+            value: initialTitle,
+            focus: () => {},
+            setSelectionRange: () => {},
+            dispatchEvent: () => {},
+        };
+
+        let acWriteCount = 0;
+        let currentAC = { names: [{ name: 'Nightmare&Virus', joinPhrase: '', artist: null }] };
+        let currentName = initialTitle;
+        const sourceEntity = {
+            name: (v) => {
+                if (v !== undefined) currentName = v;
+                return currentName;
+            },
+            artistCredit: (v) => {
+                if (v !== undefined) {
+                    acWriteCount++;
+                    currentAC = v;
+                }
+                return currentAC;
+            },
+        };
+        windowMock.MB = {
+            getSourceEntityInstance: () => sourceEntity,
+        };
+        windowMock.__apolloEditor = {
+            apolloOn: true,
+            riArt: [{
+                creditedAs: '',
+                name: '',
+                query: 'NIGHTMARE 34 & KING VIRUS ONE',
+                joinPhrase: '',
+                gid: null,
+                entity: null,
+                committed: false,
+            }],
+        };
+
+        const clickListeners = [];
+        const button = {
+            dataset: {},
+            closest: (sel) => (sel === '.row, td' ? { querySelector: () => nameInput } : null),
+            addEventListener: (type, fn) => {
+                if (type === 'click') clickListeners.push(fn);
+            },
+        };
+
+        lib.enhanceReleaseGuessFeat(button);
+        for (const fn of clickListeners) fn({ type: 'click' });
+        flushTimers();
+
+        this.finalTitle = nameInput.value;
+        this.acWriteCount = acWriteCount;
+    } finally {
+        context.setTimeout = originalSetTimeout;
+        windowMock.MB = originalMB;
+        windowMock.__apolloEditor = originalApollo;
+    }
+}, () => {
+    assert.strictEqual(this.finalTitle, 'WAHNSINNIGE BRÜDER (Prod. by Folta, Animam, Pavel A. & Marcus H.)', 'Artist pasted in Apollo must be stripped from title');
+    assert.strictEqual(this.acWriteCount, 0, 'Unchanged Apollo AC must not overwrite native artistCredit');
+});
+
+runTestCase('73. [Regression] Standalone recording with Apollo active and feat. artist merges into Apollo artist credit without stale native artist', () => {
+    const originalSetTimeout = context.setTimeout;
+    const originalMB = windowMock.MB;
+    const originalApollo = windowMock.__apolloEditor;
+    const queuedTimers = [];
+    context.setTimeout = (cb) => { queuedTimers.push(cb); };
+    const flushTimers = () => {
+        while (queuedTimers.length) {
+            const cb = queuedTimers.shift();
+            cb();
+        }
+    };
+
+    try {
+        const initialTitle = 'NIGHTMARE 34 & KING VIRUS ONE - WAHNSINNIGE BRÜDER (feat. Guest)';
+        const nameInput = {
+            tagName: 'INPUT',
+            name: 'edit-recording.name',
+            value: initialTitle,
+            focus: () => {},
+            setSelectionRange: () => {},
+            dispatchEvent: () => {},
+        };
+
+        let currentAC = { names: [{ name: 'Nightmare&Virus', joinPhrase: '', artist: null }] };
+        let currentName = initialTitle;
+        const sourceEntity = {
+            name: (v) => {
+                if (v !== undefined) currentName = v;
+                return currentName;
+            },
+            artistCredit: (v) => {
+                if (v !== undefined) currentAC = v;
+                return currentAC;
+            },
+        };
+        windowMock.MB = {
+            getSourceEntityInstance: () => sourceEntity,
+        };
+        windowMock.__apolloEditor = {
+            apolloOn: true,
+            riArt: [{
+                creditedAs: '',
+                name: '',
+                query: 'NIGHTMARE 34 & KING VIRUS ONE',
+                joinPhrase: '',
+                gid: null,
+                entity: null,
+                committed: false,
+            }],
+        };
+
+        const clickListeners = [];
+        const button = {
+            dataset: {},
+            closest: (sel) => (sel === '.row, td' ? { querySelector: () => nameInput } : null),
+            addEventListener: (type, fn) => {
+                if (type === 'click') clickListeners.push(fn);
+            },
+        };
+
+        lib.enhanceReleaseGuessFeat(button);
+        for (const fn of clickListeners) fn({ type: 'click' });
+        flushTimers();
+
+        this.finalTitle = nameInput.value;
+        this.finalAC = currentAC.names.map(n => `${n.name}${n.joinPhrase}`).join('');
+    } finally {
+        context.setTimeout = originalSetTimeout;
+        windowMock.MB = originalMB;
+        windowMock.__apolloEditor = originalApollo;
+    }
+}, () => {
+    assert.strictEqual(this.finalTitle, 'WAHNSINNIGE BRÜDER', 'Both artist part and feat. clause must be removed from title');
+    assert.strictEqual(this.finalAC, 'NIGHTMARE 34 & KING VIRUS ONE feat. Guest', 'Merged AC must use Apollo artist instead of stale native Nightmare&Virus');
+});
+
+runTestCase('74. [Regression] Standalone recording ignores Apollo riArt when apolloOn is false', () => {
+    const originalSetTimeout = context.setTimeout;
+    const originalMB = windowMock.MB;
+    const originalApollo = windowMock.__apolloEditor;
+    const queuedTimers = [];
+    context.setTimeout = (cb) => { queuedTimers.push(cb); };
+    const flushTimers = () => {
+        while (queuedTimers.length) {
+            const cb = queuedTimers.shift();
+            cb();
+        }
+    };
+
+    try {
+        const initialTitle = 'Native Artist - Song Title';
+        const nameInput = {
+            tagName: 'INPUT',
+            name: 'edit-recording.name',
+            value: initialTitle,
+            focus: () => {},
+            setSelectionRange: () => {},
+            dispatchEvent: () => {},
+        };
+
+        let currentAC = { names: [{ name: 'Native Artist', joinPhrase: '', artist: null }] };
+        let currentName = initialTitle;
+        const sourceEntity = {
+            name: (v) => {
+                if (v !== undefined) currentName = v;
+                return currentName;
+            },
+            artistCredit: (v) => {
+                if (v !== undefined) currentAC = v;
+                return currentAC;
+            },
+        };
+        windowMock.MB = {
+            getSourceEntityInstance: () => sourceEntity,
+        };
+        windowMock.__apolloEditor = {
+            apolloOn: false,
+            riArt: [{
+                creditedAs: 'Stale Apollo Artist',
+                name: '',
+                query: '',
+                joinPhrase: '',
+                gid: null,
+                entity: null,
+                committed: false,
+            }],
+        };
+
+        const clickListeners = [];
+        const button = {
+            dataset: {},
+            closest: (sel) => (sel === '.row, td' ? { querySelector: () => nameInput } : null),
+            addEventListener: (type, fn) => {
+                if (type === 'click') clickListeners.push(fn);
+            },
+        };
+
+        lib.enhanceReleaseGuessFeat(button);
+        for (const fn of clickListeners) fn({ type: 'click' });
+        flushTimers();
+
+        this.finalTitle = nameInput.value;
+    } finally {
+        context.setTimeout = originalSetTimeout;
+        windowMock.MB = originalMB;
+        windowMock.__apolloEditor = originalApollo;
+    }
+}, () => {
+    assert.strictEqual(this.finalTitle, 'Song Title', 'Native artist credit must be used when Apollo is disabled');
+});
+
 if (!isVerbose) process.stdout.write('\n\n');
 if (failedTestsCount === 0) {
     console.log(`${green('✓')} Test Suite Complete: ${passedTestsCount} passed, 0 failed.`);
