@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MusicBrainz: Guess Case Improver
 // @namespace    https://musicbrainz.org/user/chaban
-// @version      0.11.3
+// @version      0.11.4
 // @tag          ai-created
 // @description  Improves the native "Guess Case" for release, recording and track titles with advanced artist and ETI parsing. Also removes artist from title and duplicate artists after using "Guess feat. artists" on tracklists.
 // @author       chaban
@@ -376,11 +376,87 @@
     }
 
     /**
+     * @summary Reads live artist credit slots from Apollo Editor on standalone recording pages,
+     * where Apollo maintains its own credit state without writing back to MB's source entity.
+     * @returns {{ active: boolean, names: object[]|null }}
+     */
+    function getApolloStandaloneArtistCredit() {
+        if (!IS_STANDALONE_RECORDING_PAGE) return { active: false, names: null };
+
+        try {
+            const apollo = window.__apolloEditor;
+            if (apollo?.apolloOn && Array.isArray(apollo.riArt)) {
+                const names = apollo.riArt
+                    .map(slot => {
+                        const isLinked = Boolean(slot.committed && slot.gid);
+                        const credited = (slot.creditedAs || '').trim();
+                        const query = typeof slot.query === 'string' ? slot.query.trim() : '';
+                        const entityName = (slot.name || slot.entity?.name || '').trim();
+                        const effectiveName = isLinked
+                            ? (credited || entityName)
+                            : (credited || query || entityName);
+                        if (!effectiveName) return null;
+                        const artist = isLinked
+                            ? (slot.entity || { gid: slot.gid, name: entityName || effectiveName })
+                            : null;
+                        return {
+                            artist,
+                            name: effectiveName,
+                            joinPhrase: slot.joinPhrase || ''
+                        };
+                    })
+                    .filter(Boolean);
+                return { active: true, names };
+            }
+        } catch (e) {
+            warn('Error reading Apollo standalone artist credit:', e);
+        }
+
+        if (document.body?.classList?.contains('tc-ri-on')) {
+            const slots = document.querySelectorAll('.tc-ri-art .tc-aslot');
+            if (slots.length > 0) {
+                const names = Array.from(slots)
+                    .map(slotEl => {
+                        const credVal = (slotEl.querySelector('input.tc-cred')?.value || '').trim();
+                        const nmVal = (slotEl.querySelector('input.nm')?.value || '').trim();
+                        const joinVal = slotEl.querySelector('input.tc-join')?.value || '';
+                        const effectiveName = credVal || nmVal;
+                        if (!effectiveName) return null;
+                        const linkHref = slotEl.querySelector('a.tc-tic')?.getAttribute?.('href') || '';
+                        const gidMatch = linkHref.match(/\/artist\/([0-9a-f-]{36})/i);
+                        return {
+                            artist: gidMatch ? { gid: gidMatch[1], name: nmVal || effectiveName } : null,
+                            name: effectiveName,
+                            joinPhrase: joinVal
+                        };
+                    })
+                    .filter(Boolean);
+                return { active: true, names };
+            }
+        }
+
+        return { active: false, names: null };
+    }
+
+    /**
      * @summary Retrieves the current artist names from the most reliable source available.
      * @param {HTMLButtonElement} [button] The button that triggered the action, used for context.
      * @returns {string[]} An array of artist names, trimmed and in lowercase.
      */
     function getCurrentArtistNames(button) {
+        if (IS_STANDALONE_RECORDING_PAGE && !button?.closest?.('tr.track')) {
+            const apolloAC = getApolloStandaloneArtistCredit();
+            if (apolloAC.active) {
+                const allNames = [];
+                apolloAC.names.forEach(n => {
+                    if (n.name) allNames.push(...parseArtistNamesFromString(n.name));
+                    if (n.artist?.name) allNames.push(...parseArtistNamesFromString(n.artist.name));
+                    if (n.artist?.sort_name) allNames.push(...parseArtistNamesFromString(n.artist.sort_name));
+                });
+                return [...new Set(allNames)];
+            }
+        }
+
         const model = resolveModelFromContext(button);
         if (model?.artistCredit) {
             try {
@@ -1815,10 +1891,14 @@
         const textToProcess = originalTitle || titleVal;
 
         const currentAC = model.artistCredit?.();
+        const isStandaloneSource = IS_STANDALONE_RECORDING_PAGE && model === window.MB?.getSourceEntityInstance?.();
+        const apolloAC = isStandaloneSource ? getApolloStandaloneArtistCredit() : { active: false, names: null };
+        const activeACNames = apolloAC.active ? apolloAC.names : (currentAC?.names ?? null);
+
         const originalArtistsResolved = originalACNames ? originalACNames.map(n => n.name) : (originalArtists || []);
         const knownArtists = [...originalArtistsResolved];
-        if (currentAC?.names) {
-            currentAC.names.forEach(n => {
+        if (activeACNames) {
+            activeACNames.forEach(n => {
                 if (n.name) knownArtists.push(n.name);
                 if (n.artist?.name) knownArtists.push(n.artist.name);
                 if (n.artist?.sort_name) knownArtists.push(n.artist.sort_name);
@@ -1826,7 +1906,7 @@
         }
 
         const editorArtists = [];
-        (model.artistCredit?.()?.names ?? []).forEach(n => {
+        (activeACNames ?? []).forEach(n => {
             if (n.name) editorArtists.push(n.name);
             if (n.artist?.name) editorArtists.push(n.artist.name);
             if (n.artist?.sort_name) editorArtists.push(n.artist.sort_name);
@@ -1834,7 +1914,7 @@
 
         const { finalTitle, updatedACNames, modified } = transformEntityTitleAndCredits({
             title: textToProcess,
-            acNames: model.artistCredit?.()?.names ?? null,
+            acNames: activeACNames,
             knownArtists,
             pristineArtists: originalArtistsResolved,
             editorArtists,
@@ -1843,7 +1923,7 @@
             }
         });
 
-        if (typeof model.artistCredit === 'function' && updatedACNames && updatedACNames !== model.artistCredit()?.names) {
+        if (typeof model.artistCredit === 'function' && updatedACNames && updatedACNames !== activeACNames) {
             model.artistCredit({ ...model.artistCredit(), names: updatedACNames });
             if (IS_STANDALONE_RECORDING_PAGE) {
                 syncAutocompleteInputs(model.artistCredit().names);
