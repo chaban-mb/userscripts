@@ -541,3 +541,104 @@ test('_handleRecordingImport unexpected exception fallback reports buttonVariant
     assert.equal(result.outcome, 'error');
     assert.equal(result.buttonVariant, 'error');
 });
+
+test('video error button is clickable and retries triggerUpdate(videoId) on click', async () => {
+    const { YouTubeMusicBrainzImporter, RecordingButtonManager } = loadYouTubeImporter();
+    const videoId = 'uRnDOEGUZ08';
+    const videoUrl = `https://www.youtube.com/watch?v=${videoId}`;
+
+    const err503 = new Error('503 Service Unavailable (rate limit or server overloaded)');
+    err503.status = 503;
+    err503.apiName = 'MusicBrainz API';
+
+    const mbResults = new Map([[videoUrl, null]]);
+    mbResults.errors = new Map([[videoUrl, err503]]);
+
+    const retriedVideoIds = [];
+    YouTubeMusicBrainzImporter.triggerUpdate = (id) => { retriedVideoIds.push(id); };
+
+    const ytData = makeVideoData({ videoId });
+    await YouTubeMusicBrainzImporter._handleRecordingImport(
+        ytData, videoUrl, null, mbResults, null, null, null, null
+    );
+
+    const btn = RecordingButtonManager.container.querySelector('button');
+    assert.ok(btn, 'Expected error button element');
+    assert.equal(btn.disabled, false, 'Retryable video error button must be enabled');
+    assert.match(btn.title, /Click to retry/i);
+
+    btn.dispatchEvent('click', { preventDefault() {} });
+    assert.deepEqual(retriedVideoIds, [videoId], 'Clicking error button must re-trigger update for videoId');
+    assert.equal(btn.disabled, true, 'Button should enter pending/disabled state immediately on retry click');
+});
+
+test('channel error button is clickable, retries triggerChannelUpdate, and clears retry handler once resolved', async () => {
+    const { YouTubeMusicBrainzImporter, ChannelButtonManager, DOMScanner, InnertubeExtractor, document } = loadYouTubeImporter({
+        href: 'https://www.youtube.com/@Astrablueai',
+    });
+
+    const dock = document.createElement('div');
+    document.body.appendChild(dock);
+    DOMScanner.getChannelAnchorElement = async () => dock;
+
+    const canonicalUrl = 'https://www.youtube.com/channel/UCpIFBmAOdvdvDIKjWF_RzQw';
+    const handleUrl = 'https://www.youtube.com/@Astrablueai';
+
+    InnertubeExtractor.extractChannelData = async () => ({
+        data: {
+            channelId: 'UCpIFBmAOdvdvDIKjWF_RzQw',
+            handle: '@Astrablueai',
+            channelTitle: 'Astra Blue',
+            canonicalUrl,
+            handleUrl,
+            externalLinks: [],
+            resolutionSource: 'innertube_browse',
+        },
+        durationMs: 10,
+        source: 'innertube_browse',
+        error: null,
+    });
+
+    const err503 = new Error('503 Service Unavailable (rate limit or server overloaded)');
+    err503.status = 503;
+    err503.apiName = 'MusicBrainz API';
+
+    const mbResults = new Map([[canonicalUrl, null], [handleUrl, null]]);
+    mbResults.errors = new Map([[canonicalUrl, err503], [handleUrl, err503]]);
+    YouTubeMusicBrainzImporter.lookupMbUrls = async () => mbResults;
+
+    let retryCount = 0;
+    YouTubeMusicBrainzImporter.triggerChannelUpdate = () => { retryCount++; };
+
+    // Simulate a prior href on the reused channel anchor button before error
+    ChannelButtonManager._mainButton.update({ href: '//musicbrainz.org/artist/old-id', disabled: false });
+
+    const controller = new AbortController();
+    await YouTubeMusicBrainzImporter._performChannelUpdate('/@Astrablueai', controller.signal);
+
+    const anchor = ChannelButtonManager._mainButton.element;
+    assert.equal(anchor.classList.contains('disabled'), false, 'Retryable channel error button must not be disabled');
+    assert.equal(anchor.href, '', 'Retryable channel error button must clear stale href');
+    assert.equal(anchor.getAttribute('role'), 'button');
+    assert.match(anchor.title, /Click to retry/i);
+
+    let prevented = false;
+    anchor.dispatchEvent('click', { preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(retryCount, 1, 'Clicking channel error button must trigger channel retry');
+
+    // Once resolved to a linked entity, clicking the link must NOT re-trigger retry
+    ChannelButtonManager.displayLinkedEntity('artist', 'artist-1', 'Astra Blue');
+    assert.equal(anchor.getAttribute('role'), null, 'Resolved link must not retain role=button');
+    anchor.dispatchEvent('click', { preventDefault() {} });
+    assert.equal(retryCount, 1, 'Resolved channel button must not retain stale retry click handler');
+});
+
+test('non-retryable displayError without callback remains disabled', () => {
+    const { PlaylistButtonManager } = loadYouTubeImporter();
+    PlaylistButtonManager.displayError('No tracks found');
+    const btn = PlaylistButtonManager.container.querySelector('button');
+    assert.ok(btn);
+    assert.equal(btn.disabled, true);
+    assert.equal(btn.title, 'No tracks found');
+});

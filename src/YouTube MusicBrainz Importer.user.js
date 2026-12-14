@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        YouTube: MusicBrainz Importer
 // @namespace   https://musicbrainz.org/user/chaban
-// @version     2.15.3
+// @version     2.16.0
 // @description Imports YouTube videos to MusicBrainz as a new standalone recording
 // @tag         ai-created
 // @author      nikki, RustyNova, chaban
@@ -60,6 +60,7 @@
                 errorApiRateLimit: '{apiName} Rate Limit / Server Error',
                 errorApiNetwork: '{apiName} Network Error',
                 errorProcessing: 'Processing Error',
+                clickToRetry: 'Click to retry',
                 // Channel specific strings
                 searchAddMB: 'Add to MB',
                 searchAddMBTitle: 'Search or add {name} on MusicBrainz',
@@ -94,6 +95,7 @@
                 errorApiRateLimit: '{apiName} Ratenlimit / Serverfehler',
                 errorApiNetwork: '{apiName} Netzwerkfehler',
                 errorProcessing: 'Verarbeitungsfehler',
+                clickToRetry: 'Klicken zum Wiederholen',
                 // Channel specific strings
                 searchAddMB: 'Zu MB hinzufügen',
                 searchAddMBTitle: '{name} auf MusicBrainz suchen oder hinzufügen',
@@ -450,8 +452,12 @@
                 this.element.className = `${this.element.className} ${variantClass}`.replace(/\s+/g, ' ').trim();
             }
             if (href !== undefined && this.tag === 'a') {
-                this.element.href = href;
-                if (target !== undefined) this.element.target = target;
+                if (href === null) {
+                    this.element.removeAttribute('href');
+                } else {
+                    this.element.href = href;
+                    if (target !== undefined) this.element.target = target;
+                }
             }
             if (disabled !== undefined) {
                 if (this.tag === 'button') {
@@ -469,6 +475,7 @@
             if (onClick !== undefined) {
                 if (this._clickHandler) {
                     this.element.removeEventListener('click', this._clickHandler);
+                    this._clickHandler = null;
                 }
                 if (onClick) {
                     this._clickHandler = onClick;
@@ -2158,18 +2165,27 @@
         }
 
         /**
-         * Displays an error button with a given message.
+         * Displays an error button with a given message, optionally clickable to retry.
          * @param {string} message - The error message to display.
+         * @param {Function|null} [onRetry=null] - Optional callback invoked when the user clicks to retry.
          */
-        displayError(message) {
-            this.setContent(new YTButton({
+        displayError(message, onRetry = null) {
+            const isRetryable = typeof onRetry === 'function';
+            const title = isRetryable ? `${message}\n${L10n.getString('clickToRetry')}` : message;
+            const btn = new YTButton({
                 tag: 'button',
                 label: message,
-                title: message,
+                title,
                 icon: SVGIcons.alert,
                 variant: 'error',
-                disabled: true
-            }));
+                disabled: !isRetryable,
+                onClick: isRetryable ? (e) => {
+                    e?.preventDefault?.();
+                    btn.setPending(true);
+                    onRetry();
+                } : null
+            });
+            this.setContent(btn);
         }
 
         /**
@@ -2700,9 +2716,20 @@
             }
         }
 
+        _clearMainButtonActionAttributes() {
+            if (!this._mainButton?.element) return;
+            this._mainButton.element.removeAttribute('role');
+            this._mainButton.element.removeAttribute('tabindex');
+            this._mainButton.element.style.cursor = '';
+        }
+
         prepareForNavigation() {
             this._setMainMousedownHandler(null);
             this._setSeedMousedownHandler(null);
+            this._clearMainButtonActionAttributes();
+            if (this._mainButton) {
+                this._mainButton.update({ onClick: null });
+            }
             if (this._mainButton?.element?.tagName === 'A') {
                 this._mainButton.element.removeAttribute('href');
             }
@@ -2766,6 +2793,7 @@
 
             const title = `Linked to ${formattedType}: ${entityName || entityId}`;
 
+            this._clearMainButtonActionAttributes();
             this._mainButton.update({
                 tag: 'a',
                 href: `//musicbrainz.org/${targetType}/${entityId}`,
@@ -2774,7 +2802,8 @@
                 title: title,
                 icon: SVGIcons.musicbrainz,
                 variant: 'tonal',
-                disabled: false
+                disabled: false,
+                onClick: null
             });
 
             if (candidateExternalLinks && candidateExternalLinks.length > 0) {
@@ -2838,6 +2867,7 @@
 
         displayMultiLinked(urlEntityId) {
             this._seedLinksButton.hide();
+            this._clearMainButtonActionAttributes();
             this._mainButton.update({
                 tag: 'a',
                 href: `//musicbrainz.org/url/${urlEntityId}`,
@@ -2846,7 +2876,8 @@
                 title: L10n.getString('linkedToMultiTitle'),
                 icon: SVGIcons.musicbrainz,
                 variant: 'tonal',
-                disabled: false
+                disabled: false,
+                onClick: null
             });
             this.show();
         }
@@ -2899,6 +2930,7 @@
 
             const createUrl = `//musicbrainz.org/artist/create?${params.toString()}`;
 
+            this._clearMainButtonActionAttributes();
             this._mainButton.update({
                 tag: 'a',
                 href: createUrl,
@@ -2907,7 +2939,8 @@
                 title: L10n.getString('searchAddMBTitle', { name: channelTitle }),
                 icon: SVGIcons.musicbrainz,
                 variant: 'brand-mb',
-                disabled: false
+                disabled: false,
+                onClick: null
             });
 
             if (urlsToInvalidate && urlsToInvalidate.length > 0) {
@@ -2928,15 +2961,31 @@
             this.show();
         }
 
-        displayError(message) {
+        displayError(message, onRetry = null) {
             this._seedLinksButton.hide();
+            this._setMainMousedownHandler(null);
+            const isRetryable = typeof onRetry === 'function';
+            const title = isRetryable ? `${message}\n${L10n.getString('clickToRetry')}` : message;
+            if (isRetryable) {
+                this._mainButton.element.setAttribute('role', 'button');
+                this._mainButton.element.setAttribute('tabindex', '0');
+                this._mainButton.element.style.cursor = 'pointer';
+            } else {
+                this._clearMainButtonActionAttributes();
+            }
             this._mainButton.update({
                 tag: 'button',
+                href: null,
                 label: message,
-                title: message,
+                title,
                 icon: SVGIcons.alert,
                 variant: 'error',
-                disabled: true
+                disabled: !isRetryable,
+                onClick: isRetryable ? (e) => {
+                    e?.preventDefault?.();
+                    this._mainButton.setPending(true);
+                    onRetry();
+                } : null
             });
             this.show();
         }
@@ -3865,7 +3914,7 @@
                     const lookupError = urlsToQuery.map(u => mbResults?.errors?.get?.(u)).find(Boolean);
                     if (lookupError) {
                         const errorMessage = this._formatApiErrorMessage(lookupError);
-                        ChannelButtonManager.displayError(errorMessage);
+                        ChannelButtonManager.displayError(errorMessage, () => this.triggerChannelUpdate());
                         outcome = 'error';
                         actionResult = {
                             outcome: 'error',
@@ -3924,7 +3973,7 @@
                 console.error(`[${GM.info.script.name}] Error in channel lookup:`, error);
                 const apiName = error.apiName || 'API';
                 const errorMessage = error.status === 503 ? L10n.getString('errorApiRateLimit', { apiName }) : L10n.getString('errorProcessing');
-                ChannelButtonManager.displayError(errorMessage);
+                ChannelButtonManager.displayError(errorMessage, () => this.triggerChannelUpdate());
 
                 DOMScanner.logChannelSummary({
                     channelData: channelData || { handle: expectedTarget },
@@ -4085,7 +4134,7 @@
                 console.error(`[${GM.info.script.name}] Error in video update pipeline:`, error);
                 const apiName = error.apiName || 'API';
                 const errorMessage = error.status === 503 ? L10n.getString('errorApiRateLimit', { apiName }) : L10n.getString('errorProcessing');
-                RecordingButtonManager.displayError(errorMessage);
+                RecordingButtonManager.displayError(errorMessage, () => this.triggerUpdate(videoId));
                 PlaylistButtonManager.hide();
 
                 if (ytData) {
@@ -4130,7 +4179,7 @@
                 const videoLookupError = mbResults?.errors?.get?.(canonicalYtUrl);
                 if (videoLookupError) {
                     const errorMessage = this._formatApiErrorMessage(videoLookupError);
-                    RecordingButtonManager.displayError(errorMessage);
+                    RecordingButtonManager.displayError(errorMessage, () => this.triggerUpdate(ytData.id));
                     return {
                         outcome: 'error',
                         buttonVariant: 'error',
@@ -4168,7 +4217,7 @@
                 console.error(`[${GM.info.script.name}] Error in recording import logic:`, error);
                 const apiName = error.apiName || 'API';
                 const errorMessage = this._formatApiErrorMessage(error);
-                RecordingButtonManager.displayError(errorMessage);
+                RecordingButtonManager.displayError(errorMessage, () => this.triggerUpdate(ytData.id));
                 return {
                     outcome: 'error',
                     buttonVariant: 'error',
@@ -4224,7 +4273,7 @@
                 const errorMessage = error.status === 503 ? L10n.getString('errorApiRateLimit', { apiName }) : L10n.getString('errorProcessing');
                 PlaylistButtonManager.hide();
                 if (error?.message && !error.message.includes('token not set')) {
-                    PlaylistButtonManager.displayError(errorMessage);
+                    PlaylistButtonManager.displayError(errorMessage, () => this.triggerUpdate(ytData.id));
                 }
             }
         },
