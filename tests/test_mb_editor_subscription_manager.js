@@ -516,11 +516,11 @@ function buildSubscriptionPageHtml({ totalEditors = 0, rows = [], includeForm = 
     return `<div id="page"><h1>chaban</h1><h2>${heading}</h2>${summaryHtml}${bodyHtml}</div>`;
 }
 
-function buildProfileHtml({ name, subState = 'none', userType = 'Normal user', deleted = false, totalEdits = 0, accepted = 0, rejected = 0 }) {
+function buildProfileHtml({ name, id = 1, subState = 'none', userType = 'Normal user', deleted = false, totalEdits = 0, accepted = 0, rejected = 0 }) {
     const subLink = subState === 'subscribed'
-        ? '<a href="/account/subscriptions/editor/remove?id=1">unsubscribe</a>'
+        ? `<a href="/account/subscriptions/editor/remove?id=${id}">unsubscribe</a>`
         : subState === 'unsubscribed'
-            ? '<a href="/account/subscriptions/editor/add?id=1">subscribe</a>'
+            ? `<a href="/account/subscriptions/editor/add?id=${id}">subscribe</a>`
             : '';
     const deletedMsg = deleted ? '<p>This user has been deleted.</p>' : '';
     return `
@@ -818,13 +818,13 @@ test('3. lost_check respects tri-state subscription links', async () => {
                 return { status: 200, responseText: buildSubscriptionPageHtml({ noSubs: true }) };
             }
             if (opts.url.endsWith('/user/StillSub')) {
-                return { status: 200, responseText: buildProfileHtml({ name: 'StillSub', subState: 'subscribed' }) };
+                return { status: 200, responseText: buildProfileHtml({ name: 'StillSub', id: '1', subState: 'subscribed' }) };
             }
             if (opts.url.endsWith('/user/LoggedOut')) {
-                return { status: 200, responseText: buildProfileHtml({ name: 'LoggedOut', subState: 'none' }) };
+                return { status: 200, responseText: buildProfileHtml({ name: 'LoggedOut', id: '2', subState: 'none' }) };
             }
             if (opts.url.endsWith('/user/ActuallyUnsub')) {
-                return { status: 200, responseText: buildProfileHtml({ name: 'ActuallyUnsub', subState: 'unsubscribed' }) };
+                return { status: 200, responseText: buildProfileHtml({ name: 'ActuallyUnsub', id: '3', subState: 'unsubscribed' }) };
             }
             return { status: 404 };
         }
@@ -947,7 +947,7 @@ test('6. renamed active editor resolves via edit search and stores previous name
                 return { status: 200, responseText: buildEditSearchHtml('NewActive') };
             }
             if (opts.url.endsWith('/user/NewActive')) {
-                return { status: 200, responseText: buildProfileHtml({ name: 'NewActive', subState: 'unsubscribed', totalEdits: 0 }) };
+                return { status: 200, responseText: buildProfileHtml({ name: 'NewActive', id: '999', subState: 'unsubscribed', totalEdits: 0 }) };
             }
             return { status: 404 };
         }
@@ -1173,7 +1173,7 @@ test('14. rate limiter enforces >= 1000 ms spacing across scan, edits, and batch
                 };
             }
             if (opts.url.endsWith('/user/ActiveC')) {
-                return { status: 200, responseText: buildProfileHtml({ name: 'ActiveC', subState: 'subscribed', totalEdits: 5, accepted: 5 }) };
+                return { status: 200, responseText: buildProfileHtml({ name: 'ActiveC', id: '3', subState: 'subscribed', totalEdits: 5, accepted: 5 }) };
             }
             if (opts.url.endsWith('/user/ActiveC/edits')) {
                 return { status: 200, responseText: '<div id="page"></div>' };
@@ -1212,7 +1212,7 @@ test('15. HTTP 429 and 503 are retried and succeed cleanly without setting error
                 profileAttempts++;
                 if (profileAttempts === 1) return { status: 429, responseHeaders: 'Retry-After: 2' };
                 if (profileAttempts === 2) return { status: 503, responseHeaders: 'Retry-After: 1' };
-                return { status: 200, responseText: buildProfileHtml({ name: 'Flaky', subState: 'subscribed', totalEdits: 0 }) };
+                return { status: 200, responseText: buildProfileHtml({ name: 'Flaky', id: '77', subState: 'subscribed', totalEdits: 0 }) };
             }
             return { status: 404 };
         }
@@ -1250,7 +1250,7 @@ test('16. Retry-After supports delay-seconds, 0 fallback, and HTTP-date with Dat
                 if (calls === 1) return { status: 429, responseHeaders: 'Retry-After: 3' };
                 if (calls === 2) return { status: 429, responseHeaders: 'Retry-After: 0' };
                 if (calls === 3) return { status: 503, responseHeaders: `Date: ${serverNow}\r\nRetry-After: ${retryHttpDate}` };
-                return { status: 200, responseText: buildProfileHtml({ name: 'RetryUser', subState: 'subscribed', totalEdits: 0 }) };
+                return { status: 200, responseText: buildProfileHtml({ name: 'RetryUser', id: '88', subState: 'subscribed', totalEdits: 0 }) };
             }
             return { status: 404 };
         }
@@ -1290,13 +1290,13 @@ test('17. X-RateLimit-Remaining: 0 preserves 1000ms floor on past reset and clam
                 return {
                     status: 200,
                     responseHeaders: `Date: ${serverDate}\nX-RateLimit-Remaining:0\nX-RateLimit-Reset:${serverSec + 180}`,
-                    responseText: buildProfileHtml({ name: 'PastReset', subState: 'subscribed', totalEdits: 0 })
+                    responseText: buildProfileHtml({ name: 'PastReset', id: '1', subState: 'subscribed', totalEdits: 0 })
                 };
             }
             if (opts.url.endsWith('/user/AfterClamp')) {
                 return {
                     status: 200,
-                    responseText: buildProfileHtml({ name: 'AfterClamp', subState: 'subscribed', totalEdits: 0 })
+                    responseText: buildProfileHtml({ name: 'AfterClamp', id: '2', subState: 'subscribed', totalEdits: 0 })
                 };
             }
             return { status: 404 };
@@ -1403,4 +1403,153 @@ test('20. permanent 403 and 404 responses are not retried by rate-limit loop', a
     assert.equal(count404, 1, 'HTTP 404 must not be retried by rate-limit loop');
     assert.equal(env.getCache()['1'].error, 'HTTP 403');
     assert.equal(env.getCache()['2'].isDeleted, true);
+});
+
+test('21. HTTP 200 anti-bot challenge does not corrupt entry to Unknown and pauses remaining scan queue', async () => {
+    const baseMs = Date.parse('2026-12-22T08:00:00Z');
+    const fetchedProfiles = [];
+    const env = await mountScript({
+        initialNow: baseMs,
+        initialCache: {
+            '10': { id: '10', name: 'CRodrigues', isSubscribed: true, acceptedEdits: 42, stats: { edits: { Accepted: 42, Total: 42 } }, lastUpdated: 0 },
+            '20': { id: '20', name: 'SecondEditor', isSubscribed: true, acceptedEdits: 99, stats: { edits: { Accepted: 99, Total: 99 } }, lastUpdated: 0 }
+        },
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return {
+                    status: 200,
+                    responseText: buildSubscriptionPageHtml({
+                        totalEditors: 2,
+                        rows: [
+                            { id: '10', name: 'CRodrigues' },
+                            { id: '20', name: 'SecondEditor' }
+                        ]
+                    })
+                };
+            }
+            fetchedProfiles.push(opts.url);
+            if (opts.url.endsWith('/user/CRodrigues')) {
+                return {
+                    status: 200,
+                    responseText: '<html><head><title>Making sure you\'re not a bot!</title></head><body><h1>Checking your browser</h1><p>Anubis proof-of-work challenge</p></body></html>'
+                };
+            }
+            throw new Error(`Should have paused before fetching ${opts.url}`);
+        }
+    });
+
+    await env.runScan();
+    const first = env.getCache()['10'];
+    const second = env.getCache()['20'];
+    assert.equal(first.name, 'CRodrigues', 'Must not overwrite name to Unknown');
+    assert.equal(first.previousNames, undefined, 'Must not demote real name to aka');
+    assert.equal(first.acceptedEdits, 42, 'Must preserve existing stats');
+    assert.equal(second.name, 'SecondEditor', 'Second entry must remain untouched');
+    assert.equal(fetchedProfiles.length, 1, 'Queue must stop immediately after challenge response');
+    assert.equal(env.alerts.length, 1, 'User should be alerted that scan paused');
+    assert.match(env.alerts[0], /Scan paused:/i);
+});
+
+test('22. profile ID mismatch (different editor ID returned for cached editor) resolves Deleted Editor #<id> without overwriting stats', async () => {
+    const baseMs = Date.parse('2026-12-22T08:00:00Z');
+    const env = await mountScript({
+        initialNow: baseMs,
+        initialSettings: { showVisited: true },
+        initialCache: {
+            '2305790': {
+                id: '2305790',
+                name: 'StaleName',
+                previousNames: ['ant0nwax'],
+                isSubscribed: false,
+                isDeleted: false,
+                lastUpdated: 0
+            }
+        },
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return { status: 200, responseText: buildSubscriptionPageHtml({ noSubs: true }) };
+            }
+            if (opts.url.endsWith('/user/StaleName')) {
+                return {
+                    status: 200,
+                    responseText: `
+                        <div id="page">
+                            <h1><a href="/user/Unknown"><bdi>Unknown</bdi></a></h1>
+                            <a href="/account/subscriptions/editor/add?id=51077">subscribe</a>
+                            <table class="profileinfo">
+                                <tr><th>User type:</th><td>Beginner</td></tr>
+                                <tr><th>Member since:</th><td>2004-06-02 19:44 UTC</td></tr>
+                            </table>
+                        </div>
+                    `
+                };
+            }
+            if (opts.url.endsWith('/user/Deleted%20Editor%20%232305790')) {
+                return {
+                    status: 200,
+                    responseText: buildProfileHtml({ name: 'Deleted Editor #2305790', deleted: true, userType: 'Deleted user', totalEdits: 18, accepted: 0, rejected: 2 })
+                };
+            }
+            return { status: 404 };
+        }
+    });
+
+    await env.runScan();
+    const item = env.getCache()['2305790'];
+    assert.equal(item.name, 'Deleted Editor #2305790');
+    assert.deepEqual(item.previousNames, ['ant0nwax', 'StaleName']);
+    assert.equal(item.isDeleted, true);
+    assert.equal(item.userType, 'Deleted user');
+    assert.equal(item.error, undefined);
+});
+
+test('23. repairCorruptedUnknownEntries restores single and deleted multi-aka entries and leaves real #51077 untouched', async () => {
+    const now = Date.parse('2026-12-22T08:00:00Z');
+    const env = await mountScript({
+        initialNow: now,
+        initialCache: {
+            '100': {
+                id: '100',
+                name: 'Unknown',
+                previousNames: ['CRodrigues'],
+                isSubscribed: false,
+                memberSince: '2020-12-08T00:00:00.000Z',
+                lastUpdated: now
+            },
+            '2305790': {
+                id: '2305790',
+                name: 'Unknown',
+                previousNames: ['ant0nwax', 'Deleted Editor #2305790'],
+                isSubscribed: false,
+                isDeleted: false,
+                memberSince: '2004-06-02T19:44:00.000Z',
+                lastUpdated: now
+            },
+            '51077': {
+                id: '51077',
+                name: 'Unknown',
+                isSubscribed: false,
+                memberSince: '2004-06-02T19:44:00.000Z',
+                lastUpdated: now
+            }
+        }
+    });
+
+    const cache = env.getCache();
+    assert.equal(cache['100'].name, 'CRodrigues');
+    assert.equal(cache['100'].previousNames, undefined);
+    assert.equal(cache['100'].memberSince, '2020-12-08T00:00:00.000Z');
+    assert.equal(cache['100'].lastUpdated, 0, 'Repaired entry must be marked stale for refresh');
+
+    assert.equal(cache['2305790'].name, 'Deleted Editor #2305790');
+    assert.deepEqual(cache['2305790'].previousNames, ['ant0nwax']);
+    assert.equal(cache['2305790'].isDeleted, true);
+    assert.equal(cache['2305790'].userType, 'Deleted user');
+    assert.equal(cache['2305790'].memberSince, undefined, 'Overwritten #51077 memberSince must be cleared');
+    assert.equal(cache['2305790'].lastUpdated, 0);
+
+    assert.equal(cache['51077'].name, 'Unknown', 'Genuine editor #51077 must stay Unknown');
+    assert.equal(cache['51077'].memberSince, '2004-06-02T19:44:00.000Z');
+    assert.equal(cache['51077'].lastUpdated, now);
+    assert.ok(env.setValueCalls.some(c => c.key.endsWith('.Cache')), 'Repairs must persist cache');
 });
