@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        MusicBrainz: Editor Subscription Manager
 // @namespace   https://musicbrainz.org/user/chaban
-// @version     0.4.1
+// @version     0.4.2
 // @description Manages subscriptions, tracks name changes and detects deleted users.
 // @tag         ai-created
 // @author      chaban
@@ -38,6 +38,7 @@
     const MAX_RESET_DELTA_MS = 60000;
     const EDITORS_PER_PAGE = 100;
     const SPAMMER_TEXT = 'This user was blocked and their profile is hidden';
+    const REAL_UNKNOWN_EDITOR_ID = '51077';
 
     function createEl(tag, attrs = {}, ...children) {
         const node = document.createElement(tag);
@@ -426,20 +427,45 @@
      * @returns {object} The Editor object containing parsed data.
      */
     function parseProfile(doc, url, forceId = null) {
-        const id = forceId || getEditorId(doc);
+        const name = doc.querySelector('h1 a bdi')?.textContent.trim() || '';
+        const pageText = doc.getElementById('page')?.textContent || '';
+        const isSpammer = pageText.includes(SPAMMER_TEXT);
+        const hasProfileInfo = doc.querySelectorAll('.profileinfo th').length > 0;
+        const titleText = doc.querySelector('title')?.textContent || '';
+        const redirectedOffUser = Boolean(url && /^https?:\/\//i.test(url) && !/\/user\//i.test(url));
+
+        if (redirectedOffUser || !name || (!hasProfileInfo && !isSpammer)) {
+            const fullText = `${titleText} ${doc.body?.textContent || pageText}`;
+            const isAuthOrChallenge = redirectedOffUser || /sign in|log in|making sure you.?re not a bot|anubis|proof[- ]of[- ]work|just a moment|checking your browser/i.test(fullText);
+            return {
+                id: forceId || null,
+                error: isAuthOrChallenge ? 'Blocked by login or anti-bot challenge' : 'Invalid profile response',
+                ...(isAuthOrChallenge ? { isAuthOrChallenge: true } : {})
+            };
+        }
+
+        const docId = getEditorId(doc);
+        if (forceId && docId && String(docId) !== String(forceId)) {
+            return {
+                id: String(forceId),
+                error: 'Profile ID mismatch',
+                idMismatch: true,
+                fetchedId: String(docId)
+            };
+        }
+
+        const id = forceId || docId;
         if (!id) return { id: null, error: 'No ID found' };
 
         const hasUnsubLink = !!doc.querySelector('a[href*="/subscriptions/editor/remove"]');
         const hasSubLink = !!doc.querySelector('a[href*="/subscriptions/editor/add"]');
         const isSubscribed = hasUnsubLink ? true : (hasSubLink ? false : undefined);
-        const pageText = doc.getElementById('page')?.textContent || '';
-        const name = doc.querySelector('h1 a bdi')?.textContent.trim() || 'Unknown';
 
         const isDeleted = pageText.includes('user has been deleted') || name.startsWith('Deleted Editor #');
 
         const editor = {
             id, name,
-            isSpammer: pageText.includes(SPAMMER_TEXT),
+            isSpammer,
             isDeleted: isDeleted,
             isSubscribed,
             isLost: hasUnsubLink ? false : undefined,
@@ -504,14 +530,14 @@
     }
 
     function stripInternalFields(obj) {
-        const { reason, profileUrl, error: _err, ...clean } = obj;
+        const { reason, profileUrl, error: _err, isAuthOrChallenge, idMismatch, fetchedId, ...clean } = obj;
         return clean;
     }
 
     /**
      * @summary Fully fetches and parses an editor's profile and edits page.
      * @param {object} basicInfo - Basic editor info object.
-     * @param {boolean} [allowResolve=true] - Whether to attempt ID/deleted-profile resolution on 404.
+     * @param {boolean} [allowResolve=true] - Whether to attempt ID/deleted-profile resolution on 404 or ID mismatch.
      * @returns {Promise<object>} The fully populated Editor object or error state.
      */
     async function fetchEditorFull(basicInfo, allowResolve = true) {
@@ -524,37 +550,48 @@
             return names.size > 0 ? [...names] : undefined;
         };
 
-        try {
-            const profileUrl = getProfileUrl(basicInfo.name);
-            const { status, doc, finalUrl } = await request('GET', profileUrl);
-
-            if (status === 404) {
-                const deletedName = basicInfo.id ? `Deleted Editor #${basicInfo.id}` : basicInfo.name;
-
-                if (allowResolve && basicInfo.id) {
-                    if (basicInfo.name !== deletedName) {
-                        const delUrl = getProfileUrl(deletedName);
-                        const { status: delStatus, doc: delDoc, finalUrl: delFinalUrl } = await request('GET', delUrl);
-                        if (delStatus === 200 && delDoc) {
-                            const parsed = parseProfile(delDoc, delFinalUrl || delUrl, basicInfo.id);
+        const resolveById = async () => {
+            const deletedName = basicInfo.id ? `Deleted Editor #${basicInfo.id}` : basicInfo.name;
+            if (allowResolve && basicInfo.id) {
+                if (basicInfo.name !== deletedName) {
+                    const delUrl = getProfileUrl(deletedName);
+                    const { status: delStatus, doc: delDoc, finalUrl: delFinalUrl } = await request('GET', delUrl);
+                    if (delStatus === 200 && delDoc) {
+                        const parsed = parseProfile(delDoc, delFinalUrl || delUrl, basicInfo.id);
+                        if (parsed.isAuthOrChallenge) {
+                            return { ...stripInternalFields(basicInfo), error: parsed.error, isAuthOrChallenge: true };
+                        }
+                        if (!parsed.error) {
                             const prevNames = mergedPreviousNames(parsed.name);
                             if (prevNames) parsed.previousNames = prevNames;
                             return parsed;
                         }
                     }
-
-                    const recovered = await tryResolveEditorById(basicInfo.id);
-                    if (recovered && recovered.name && recovered.name !== basicInfo.name) {
-                        const prevNames = mergedPreviousNames(recovered.name);
-                        return fetchEditorFull({
-                            ...stripInternalFields(basicInfo),
-                            id: recovered.id,
-                            name: recovered.name,
-                            ...(prevNames ? { previousNames: prevNames } : {})
-                        }, false);
-                    }
                 }
 
+                const recovered = await tryResolveEditorById(basicInfo.id);
+                if (recovered && recovered.name && recovered.name !== basicInfo.name) {
+                    const prevNames = mergedPreviousNames(recovered.name);
+                    return fetchEditorFull({
+                        ...stripInternalFields(basicInfo),
+                        id: recovered.id,
+                        name: recovered.name,
+                        ...(prevNames ? { previousNames: prevNames } : {})
+                    }, false);
+                }
+            }
+            return null;
+        };
+
+        try {
+            const profileUrl = getProfileUrl(basicInfo.name);
+            const { status, doc, finalUrl } = await request('GET', profileUrl);
+
+            if (status === 404) {
+                const resolved = await resolveById();
+                if (resolved) return resolved;
+
+                const deletedName = basicInfo.id ? `Deleted Editor #${basicInfo.id}` : basicInfo.name;
                 const prevNames = mergedPreviousNames(deletedName);
                 return {
                     ...stripInternalFields(basicInfo),
@@ -568,12 +605,31 @@
                 };
             }
 
+            if (!doc) {
+                return { ...stripInternalFields(basicInfo), error: 'Invalid profile response' };
+            }
+
             const effectiveUrl = finalUrl || profileUrl;
             const data = parseProfile(doc, effectiveUrl, basicInfo.id);
+
+            if (data.idMismatch) {
+                const resolved = await resolveById();
+                if (resolved) return resolved;
+                return { ...stripInternalFields(basicInfo), error: data.error };
+            }
+
+            if (data.error) {
+                return {
+                    ...stripInternalFields(basicInfo),
+                    error: data.error,
+                    ...(data.isAuthOrChallenge ? { isAuthOrChallenge: true } : {})
+                };
+            }
+
             const prevNames = mergedPreviousNames(data.name);
             if (prevNames) data.previousNames = prevNames;
 
-            if (data.error || data.isSpammer || data.isDeleted) return data;
+            if (data.isSpammer || data.isDeleted) return data;
 
             if ((data.stats.edits?.['Total'] || 0) > 0) {
                 const { doc: editsDoc } = await request('GET', `${effectiveUrl}/edits`);
@@ -684,26 +740,54 @@
             if (!_cache) _cache = {};
             const prev = _cache[e.id];
 
-            // Normalize: don't store profileUrl or internal queue reason
-            const { profileUrl, reason, ...editorData } = e;
+            // Normalize: don't store profileUrl or internal queue/validation flags
+            const { profileUrl, reason, isAuthOrChallenge, idMismatch, fetchedId, ...editorData } = e;
+
+            if (editorData.error && prev) {
+                const updated = { ...prev, error: editorData.error, lastUpdated: Date.now() };
+                if (editorData.isSubscribed !== undefined) updated.isSubscribed = editorData.isSubscribed;
+                if (editorData.isLost !== undefined) updated.isLost = editorData.isLost;
+                delete updated.profileUrl;
+                delete updated.reason;
+                delete updated.isAuthOrChallenge;
+                delete updated.idMismatch;
+                delete updated.fetchedId;
+                _cache[e.id] = updated;
+                return GM.setValue(CACHE_KEY, _cache);
+            }
 
             const merged = { ...prev, ...editorData, lastUpdated: Date.now() };
             delete merged.profileUrl;
             delete merged.reason;
+            delete merged.isAuthOrChallenge;
+            delete merged.idMismatch;
+            delete merged.fetchedId;
 
-            const nameHistory = new Set([
-                ...(prev?.previousNames || []),
-                ...(editorData.previousNames || [])
-            ]);
-            if (prev?.name && prev.name !== editorData.name) {
-                nameHistory.add(prev.name);
-            }
-            nameHistory.delete(editorData.name);
-
-            if (nameHistory.size > 0) {
-                merged.previousNames = [...nameHistory];
+            const preserveCorruptUnknown = (
+                merged.name === 'Unknown' &&
+                String(e.id) !== REAL_UNKNOWN_EDITOR_ID &&
+                prev?.name &&
+                prev.name !== 'Unknown'
+            );
+            if (preserveCorruptUnknown) {
+                merged.name = prev.name;
+                if (prev.previousNames?.length) merged.previousNames = [...prev.previousNames];
+                else delete merged.previousNames;
             } else {
-                delete merged.previousNames;
+                const nameHistory = new Set([
+                    ...(prev?.previousNames || []),
+                    ...(editorData.previousNames || [])
+                ]);
+                if (prev?.name && prev.name !== editorData.name) {
+                    nameHistory.add(prev.name);
+                }
+                nameHistory.delete(editorData.name);
+
+                if (nameHistory.size > 0) {
+                    merged.previousNames = [...nameHistory];
+                } else {
+                    delete merged.previousNames;
+                }
             }
 
             // Preserve subscribed status if not explicitly set in the new object
@@ -735,6 +819,40 @@
             await storage.remove(idsToRemove);
         }
         return idsToRemove.length;
+    }
+
+    async function repairCorruptedUnknownEntries() {
+        const cache = storage.getCache();
+        let repaired = 0;
+        for (const [id, entry] of Object.entries(cache)) {
+            if (
+                entry &&
+                entry.name === 'Unknown' &&
+                String(id) !== REAL_UNKNOWN_EDITOR_ID &&
+                Array.isArray(entry.previousNames) &&
+                entry.previousNames.length > 0
+            ) {
+                const restoredName = entry.previousNames.pop();
+                entry.name = restoredName;
+                if (entry.previousNames.length === 0) {
+                    delete entry.previousNames;
+                }
+                if (restoredName.startsWith('Deleted Editor #')) {
+                    entry.isDeleted = true;
+                    entry.userType = 'Deleted user';
+                }
+                if (typeof entry.memberSince === 'string' && entry.memberSince.startsWith('2004-06-02')) {
+                    delete entry.memberSince;
+                }
+                entry.lastUpdated = 0;
+                repaired++;
+            }
+        }
+        if (repaired > 0) {
+            await storage.persist();
+            log(`Repaired ${repaired} corrupted "Unknown" cache entries.`);
+        }
+        return repaired;
     }
 
     /**
@@ -1090,6 +1208,7 @@
         await migrateStorage();
         const self = getSelfEditor(document);
         await pruneSelfFromCache(self);
+        await repairCorruptedUnknownEntries();
 
         // MODE: OPEN - Just Render Cache
         if (mode === 'open') {
@@ -1194,6 +1313,7 @@
 
                 updateProgress(`Updating ${total} profiles (${detailsStr})...`);
                 let processed = 0;
+                let challengeAbortMessage = null;
 
                 const worker = async () => {
                     while (queue.length) {
@@ -1203,6 +1323,11 @@
                         // Just a quick check for lost items first to see if they are deleted or just unsubbed
                         if (task.reason === 'lost_check') {
                             result = await fetchEditorFull(task);
+                            if (result.isAuthOrChallenge) {
+                                challengeAbortMessage = result.error;
+                                queue.length = 0;
+                                break;
+                            }
                             if (result.isDeleted) {
                                 result.isSubscribed = false;
                                 result.isLost = false;
@@ -1221,6 +1346,11 @@
                             }
                         } else {
                             result = await fetchEditorFull(task);
+                            if (result.isAuthOrChallenge) {
+                                challengeAbortMessage = result.error;
+                                queue.length = 0;
+                                break;
+                            }
                             if (task.isSubscribed && task.reason !== 'update_visited') result.isSubscribed = true;
                         }
 
@@ -1231,6 +1361,18 @@
                 };
                 await Promise.all(Array(CONCURRENCY_LIMIT).fill(0).map(worker));
                 await storage.persist();
+
+                // Reload Cache to get everything
+                cache = storage.getCache();
+                allEditorData = Object.values(cache);
+
+                showProgress(false);
+                buildReportUI();
+
+                if (challengeAbortMessage) {
+                    alert(`Scan paused: ${challengeAbortMessage}. Previously updated entries were saved; open any MusicBrainz profile page to refresh your session and retry.`);
+                }
+                return;
             }
 
             // Reload Cache to get everything
