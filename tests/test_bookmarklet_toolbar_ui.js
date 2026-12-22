@@ -1315,6 +1315,96 @@ test('Library cards keep single-line ellipsis and show instant tooltip only when
     ui.destroy();
 });
 
+test('Sticky group headers have zero top scroll-container gap, flip card tooltips below .bt-group-hdr and on scroll, and isolate group stacking', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const uiSource = fs.readFileSync(
+        path.join(__dirname, '..', 'lib', 'BookmarkletToolbarUI.js'),
+        'utf8'
+    );
+
+    assert.match(uiSource, /\.bt-library-section\s*\{[^}]*padding:\s*0 16px 16px;/s);
+    assert.match(uiSource, /\.bt-library-section\s*\{[^}]*scroll-padding-top:\s*44px;/s);
+    assert.match(uiSource, /\.bt-library-header\s*\{[^}]*padding-top:\s*16px;/s);
+    assert.match(uiSource, /\.bt-lib-group\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*1;/s);
+    assert.match(uiSource, /\.bt-lib-group:has\(\.bt-library-card:hover\)/);
+    assert.match(uiSource, /\.bt-lib-group:has\(\.bt-popover\)\s*\{[^}]*z-index:\s*35;/s);
+
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123');
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: createSampleState({
+            url: 'https://musicbrainz.org/release/123',
+        }),
+        callbacks: {},
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    const managerBody = overlayRoot.querySelector('.bt-manager-body');
+    const stickySection = overlayRoot.querySelector('.bt-sticky-section');
+    const librarySection = overlayRoot.querySelector('.bt-library-section');
+    assert.ok(managerBody && stickySection && librarySection);
+    assert.equal(librarySection.firstChild.classList.contains('bt-library-header'), true);
+
+    const sections = overlayRoot.querySelectorAll('.bt-lib-group');
+    assert.ok(sections.length >= 2);
+    const packSection = sections[1];
+    const packHdr = packSection.querySelector('.bt-group-hdr');
+    const packCard = packSection.querySelector('.bt-library-card');
+    const packTitle = packCard.querySelector('.bt-card-title');
+    assert.ok(packHdr && packCard && packTitle);
+
+    packTitle.scrollWidth = 360;
+    packTitle.clientWidth = 180;
+
+    // 1. Card directly below its own .bt-group-hdr (even far below .bt-sticky-section) must flip to bottom
+    managerBody.getBoundingClientRect = () => ({ top: 80, bottom: 900, left: 0, right: 800, width: 800, height: 820 });
+    stickySection.getBoundingClientRect = () => ({ top: 80, bottom: 300, left: 0, right: 800, width: 800, height: 220 });
+    librarySection.getBoundingClientRect = () => ({ top: 300, bottom: 900, left: 0, right: 800, width: 800, height: 600 });
+    packHdr.getBoundingClientRect = () => ({ top: 500, bottom: 536, left: 16, right: 784, width: 768, height: 36 });
+    packCard.getBoundingClientRect = () => ({ top: 544, bottom: 586, left: 16, right: 396, width: 380, height: 42 });
+
+    packCard.dispatchEvent({ type: 'mouseenter', bubbles: false });
+    assert.equal(packCard.dataset.truncated, 'true');
+    assert.equal(packCard.dataset.tooltipPos, 'bottom');
+
+    // 2. Scrolling .bt-library-section while hovered re-syncs tooltip position in real time
+    packCard.getBoundingClientRect = () => ({ top: 640, bottom: 682, left: 16, right: 396, width: 380, height: 42 });
+    librarySection.dispatchEvent({ type: 'scroll', bubbles: false });
+    assert.equal(packCard.dataset.tooltipPos, 'top');
+
+    packCard.getBoundingClientRect = () => ({ top: 544, bottom: 586, left: 16, right: 396, width: 380, height: 42 });
+    librarySection.dispatchEvent({ type: 'scroll', bubbles: false });
+    assert.equal(packCard.dataset.tooltipPos, 'bottom');
+
+    // 3. Mobile/short viewport: .bt-sticky-section scrolled off top (bottom < 0) — uses managerBody.top / stuck groupHdr.bottom
+    managerBody.getBoundingClientRect = () => ({ top: 64, bottom: 680, left: 0, right: 412, width: 412, height: 616 });
+    stickySection.getBoundingClientRect = () => ({ top: -220, bottom: -40, left: 0, right: 412, width: 412, height: 180 });
+    librarySection.getBoundingClientRect = () => ({ top: -40, bottom: 1200, left: 0, right: 412, width: 412, height: 1240 });
+    packHdr.getBoundingClientRect = () => ({ top: 64, bottom: 100, left: 12, right: 400, width: 388, height: 36 });
+    packCard.getBoundingClientRect = () => ({ top: 108, bottom: 150, left: 12, right: 400, width: 388, height: 42 });
+
+    managerBody.dispatchEvent({ type: 'scroll', bubbles: false });
+    assert.equal(packCard.dataset.tooltipPos, 'bottom');
+
+    // Complementary hover + focus state: focusout while still hovered keeps scroll re-sync active
+    packCard.dispatchEvent({ type: 'focusin', bubbles: true });
+    packCard.dispatchEvent({ type: 'focusout', bubbles: true, relatedTarget: null });
+    packCard.getBoundingClientRect = () => ({ top: 260, bottom: 302, left: 12, right: 400, width: 388, height: 42 });
+    managerBody.dispatchEvent({ type: 'scroll', bubbles: false });
+    assert.equal(packCard.dataset.tooltipPos, 'top');
+
+    // Leaving card once unfocused stops scroll re-sync
+    packCard.dispatchEvent({ type: 'mouseleave', bubbles: false });
+    packCard.getBoundingClientRect = () => ({ top: 108, bottom: 150, left: 12, right: 400, width: 388, height: 42 });
+    managerBody.dispatchEvent({ type: 'scroll', bubbles: false });
+    assert.equal(packCard.dataset.tooltipPos, 'top');
+
+    ui.destroy();
+});
+
 test('Dock defaults to bottom-center and collapsed with Bookmark Bolt SVG until expanded', () => {
     const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/123');
     const ui = UI.createToolbarUI({

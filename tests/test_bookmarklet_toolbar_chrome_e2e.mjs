@@ -861,10 +861,10 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
         assert.equal(afterPinMetrics.hoverExpandedState.ariaExpanded, 'true');
         assert.equal(afterPinMetrics.hoverExpandedState.actionBtns.length, 2);
 
-        // Verify Manager Overhaul UX at desktop 1280x900 (sticky section headers stay below .bt-sticky-section on scroll, pack ⓘ popover, ? search help + Escape, Option A read-only code viewer)
+        // Verify Manager Overhaul UX at desktop 1280x780 (sticky section headers flush at top with zero gap, tooltip flips below header, pack ⓘ popover, ? search help + Escape, Option A read-only code viewer)
         await cdp.send('Emulation.setDeviceMetricsOverride', {
             width: 1280,
-            height: 900,
+            height: 780,
             deviceScaleFactor: 1,
             mobile: false,
         });
@@ -881,8 +881,65 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
             await new Promise((r) => setTimeout(r, 20));
             const groupHdr = sr.querySelector('#library-grid .bt-group-hdr');
             const stickyPos = groupHdr ? getComputedStyle(groupHdr).position : null;
+            const libScrollTopAfterScroll = libSection ? libSection.scrollTop : 0;
+            const libTopAfterScroll = libSection ? libSection.getBoundingClientRect().top : -1;
             const hdrTopAfterScroll = groupHdr ? groupHdr.getBoundingClientRect().top : -1;
             const stickyBottomAfterScroll = stickySection ? stickySection.getBoundingClientRect().bottom : 9999;
+
+            // Verify truncated card right below a stuck .bt-group-hdr AND right below an unstuck .bt-group-hdr both flip tooltip below card
+            const samblCard = [...sr.querySelectorAll('#library-grid .bt-library-card')].find((c) => {
+                const t = c.querySelector('.bt-card-title');
+                return t && t.scrollWidth > t.clientWidth + 1;
+            });
+            let stuckTooltipCheck = null;
+            if (samblCard && groupHdr) {
+                const hdrR0 = groupHdr.getBoundingClientRect();
+                const cardR0 = samblCard.getBoundingClientRect();
+                libSection.scrollTop += cardR0.top - (hdrR0.bottom + 8);
+                await new Promise((r) => setTimeout(r, 20));
+                samblCard.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+                const hdrR = groupHdr.getBoundingClientRect();
+                const cardR = samblCard.getBoundingClientRect();
+                const tipEl = samblCard.querySelector('.bt-card-tooltip');
+                const tipR = tipEl ? tipEl.getBoundingClientRect() : null;
+                stuckTooltipCheck = {
+                    truncated: samblCard.dataset.truncated,
+                    tooltipPos: samblCard.dataset.tooltipPos,
+                    hdrBottom: hdrR.bottom,
+                    cardTop: cardR.top,
+                    tipTop: tipR ? tipR.top : -1,
+                    tipBottom: tipR ? tipR.bottom : -1,
+                };
+                samblCard.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+            }
+
+            // Filter to "Harmony" so Convert URLs... sits directly below unstuck .bt-group-hdr (exact Screenshot 2 scenario)
+            searchInput.value = 'Harmony';
+            searchInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            await new Promise((r) => setTimeout(r, 20));
+            const harmonyCard = sr.querySelector('[data-library-card="pack:chaban-bookmarklets/convert_to_harmony_links"]');
+            const harmonyHdr = harmonyCard?.closest('.bt-lib-group')?.querySelector('.bt-group-hdr');
+            let tooltipCheck = null;
+            if (harmonyCard && harmonyHdr) {
+                harmonyCard.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+                const hdrR = harmonyHdr.getBoundingClientRect();
+                const cardR = harmonyCard.getBoundingClientRect();
+                const tipEl = harmonyCard.querySelector('.bt-card-tooltip');
+                const tipR = tipEl ? tipEl.getBoundingClientRect() : null;
+                tooltipCheck = {
+                    truncated: harmonyCard.dataset.truncated,
+                    tooltipPos: harmonyCard.dataset.tooltipPos,
+                    hdrBottom: hdrR.bottom,
+                    cardTop: cardR.top,
+                    tipTop: tipR ? tipR.top : -1,
+                    tipBottom: tipR ? tipR.bottom : -1,
+                };
+                harmonyCard.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+            }
+
+            searchInput.value = '';
+            searchInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            await new Promise((r) => setTimeout(r, 20));
             libSection.scrollTop = 0;
             await new Promise((r) => setTimeout(r, 15));
 
@@ -947,8 +1004,12 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
 
             return {
                 stickyPos,
+                libScrollTopAfterScroll,
+                libTopAfterScroll,
                 hdrTopAfterScroll,
                 stickyBottomAfterScroll,
+                stuckTooltipCheck,
+                tooltipCheck,
                 modalRect,
                 packPopVisible,
                 packPopHasAuthor: /chaban/i.test(packPopText),
@@ -971,8 +1032,38 @@ test('Real Headless Chrome E2E Verification for Site Bookmarklet Toolbar', async
         assert.equal(managerOverhaulCheck.settingsBgWithSettings, 'rgba(0, 0, 0, 0.5)');
         assert.equal(managerOverhaulCheck.stickyPos, 'sticky', 'Library section headers must use position: sticky');
         assert.ok(
+            managerOverhaulCheck.libScrollTopAfterScroll > 0,
+            'Expected .bt-library-section to actually scroll on desktop'
+        );
+        assert.ok(
             managerOverhaulCheck.hdrTopAfterScroll >= managerOverhaulCheck.stickyBottomAfterScroll - 1,
             `Sticky .bt-group-hdr (top=${managerOverhaulCheck.hdrTopAfterScroll}) must never overlap .bt-sticky-section (bottom=${managerOverhaulCheck.stickyBottomAfterScroll}) on desktop scroll`
+        );
+        assert.ok(
+            Math.abs(managerOverhaulCheck.hdrTopAfterScroll - managerOverhaulCheck.libTopAfterScroll) <= 1,
+            `Sticky .bt-group-hdr (top=${managerOverhaulCheck.hdrTopAfterScroll}) must stick flush against .bt-library-section top (${managerOverhaulCheck.libTopAfterScroll}) with no gap above`
+        );
+        assert.ok(managerOverhaulCheck.stuckTooltipCheck, 'Expected truncated card check below stuck .bt-group-hdr');
+        assert.equal(managerOverhaulCheck.stuckTooltipCheck.truncated, 'true');
+        assert.equal(
+            managerOverhaulCheck.stuckTooltipCheck.tooltipPos,
+            'bottom',
+            'Truncated card directly below stuck .bt-group-hdr must flip tooltip below card'
+        );
+        assert.ok(
+            managerOverhaulCheck.stuckTooltipCheck.tipTop >= managerOverhaulCheck.stuckTooltipCheck.hdrBottom - 1,
+            `Stuck-header card tooltip (top=${managerOverhaulCheck.stuckTooltipCheck.tipTop}) must not render underneath .bt-group-hdr (bottom=${managerOverhaulCheck.stuckTooltipCheck.hdrBottom})`
+        );
+        assert.ok(managerOverhaulCheck.tooltipCheck, 'Expected truncated Harmony card tooltip check');
+        assert.equal(managerOverhaulCheck.tooltipCheck.truncated, 'true');
+        assert.equal(
+            managerOverhaulCheck.tooltipCheck.tooltipPos,
+            'bottom',
+            'Truncated card directly below unstuck .bt-group-hdr must flip tooltip below card'
+        );
+        assert.ok(
+            managerOverhaulCheck.tooltipCheck.tipTop >= managerOverhaulCheck.tooltipCheck.hdrBottom - 1,
+            `Card tooltip (top=${managerOverhaulCheck.tooltipCheck.tipTop}) must not render underneath .bt-group-hdr (bottom=${managerOverhaulCheck.tooltipCheck.hdrBottom})`
         );
         assert.equal(managerOverhaulCheck.packPopVisible, true);
         assert.equal(managerOverhaulCheck.packPopHasAuthor, true);
