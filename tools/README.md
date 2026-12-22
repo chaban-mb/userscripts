@@ -113,11 +113,12 @@ A lightweight zero-dependency Node.js HTTP server designed for **Violentmonkey's
 
 Developing userscripts by manually copy-pasting code into the browser editor on every change is slow and error-prone. `tools/dev_server.js` automates live reloading with built-in repository safeguards:
 
-- **In-Place Updates (Zero Conflict)**: By default, `@name` is preserved identically to production so Violentmonkey updates your existing installed script in-place. This guarantees **only ONE script instance runs** on target sites (preventing duplicate UI elements and conflicting handlers).
+- **In-Place Updates (Zero Conflict)**: `@name` is preserved identically to production so Violentmonkey updates your existing installed script in-place. This guarantees **only ONE script instance runs** on target sites (preventing duplicate UI elements and conflicting handlers).
 - **Git-Aware Versioning**: Injects the active git branch and commit hash into `@version` (e.g. `2.8.1-dev.3357794` on `dev`, or `2.8.1-dev.beatport-checker.3357794` on topic branches) for exact build identification in Violentmonkey without artificial version hacks.
+- **On-the-Fly Library Inlining**: Relative `../lib/*.js` `@require` dependencies are inlined into served scripts by default (pass `--no-inline` or `?raw=1` to keep relative directives and serve raw files from `/lib/`).
 - **Preserve Upstream Update URLs**: Preserves original `@updateURL` and `@downloadURL` so your script can cleanly update to stable upstream releases via Violentmonkey once development is complete.
-- **Web Dashboard**: Provides a visual interface at `http://localhost:8080/` with one-click **Track in Violentmonkey** links for each script.
-- **Conflict Diagnostic & Graceful Shutdown**: Intercepts `EADDRINUSE` to identify any occupying process (`tasklist` / `lsof`) and offers automatic takeover (`--kill`) or fallback (`--find-port`).
+- **Web Dashboard**: Provides a responsive light/dark interface at `http://localhost:8080/` with quick search filtering, git-changed detection, and one-click **Track in Violentmonkey** links for each script.
+- **Conflict Diagnostic & Graceful Shutdown**: Intercepts `EADDRINUSE` to identify any occupying process (`Get-NetTCPConnection`/`netstat` on Windows, `lsof` on POSIX) and offers automatic takeover (`--kill`), cleanup (`--stop`), or fallback (`--find-port`).
 
 ### CLI Usage & Options
 
@@ -131,13 +132,14 @@ node tools/dev_server.js
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `--port`, `-p <number>` | `8080` (or `process.env.PORT`) | Server port to listen on. |
+| `--port`, `-p <number>` | `8080` (or `process.env.PORT`) | Server port to listen on (supports `--port=3000`). |
 | `--host <ip>` | `127.0.0.1` (or `process.env.HOST`) | Server host IP. |
-| `--separate` | `false` | Tag `@name` with `[DEV]` to install side-by-side as a separate script. |
-| `--name-tag <tag>` | `[DEV]` (when `--separate`) | Custom suffix appended to the `@name` metadata field. |
+| `--root <dir>` | Repo root | Override repository root directory. |
 | `--no-inline` | `false` | Keep relative `../lib/*.js` `@require` directives instead of inlining them on the fly. |
 | `--no-tag` | `false` | Serve raw source files without injecting dev `@version` metadata. |
+| `--changed` | `false` | Default dashboard to show only git-changed scripts. |
 | `--kill`, `--force` | `false` | Terminate any existing process occupying the port before starting. |
+| `--stop` | `false` | Terminate any existing process occupying the port and exit. |
 | `--find-port` | `false` | Automatically select the next available port if requested port is in use. |
 | `--help`, `-h` | — | Display CLI help screen with tracking instructions and exit. |
 
@@ -156,8 +158,8 @@ node tools/dev_server.js --find-port
 # Listen on a custom port
 node tools/dev_server.js --port 3000
 
-# Install side-by-side as an isolated separate script with [DEV] tag
-node tools/dev_server.js --separate
+# Stop any running dev server on the target port
+node tools/dev_server.js --stop
 
 # Serve raw production source without dev metadata injection
 node tools/dev_server.js --no-tag
