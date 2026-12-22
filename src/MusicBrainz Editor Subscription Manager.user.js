@@ -16,6 +16,7 @@
 // @grant       GM.getValue
 // @grant       GM.setValue
 // @grant       GM.deleteValue
+// @grant       unsafeWindow
 // @updateURL   https://github.com/chaban-mb/userscripts/raw/dist/src/MusicBrainz%20Editor%20Subscription%20Manager.user.js
 // @downloadURL https://github.com/chaban-mb/userscripts/raw/dist/src/MusicBrainz%20Editor%20Subscription%20Manager.user.js
 // ==/UserScript==
@@ -187,9 +188,10 @@
      * @returns {Promise<{status: number, doc: Document|null, finalUrl: string}>} Response details including parsed DOM if applicable.
      */
     async function request(method, url) {
+        const resolvedUrl = new URL(url, location.origin).href;
         return new Promise((resolve, reject) => {
             GM.xmlHttpRequest({
-                method, url,
+                method, url: resolvedUrl,
                 onload: (res) => {
                     if (res.status === 404) resolve({ status: 404, doc: null, finalUrl: res.finalUrl });
                     else if (res.status >= 200 && res.status < 400) {
@@ -218,6 +220,41 @@
 
     function getProfileUrl(name) {
         return `/user/${encodeURIComponent(name)}`;
+    }
+
+    function getSelfEditor(doc = document) {
+        const pageWin = typeof unsafeWindow !== 'undefined' ? unsafeWindow : (typeof window !== 'undefined' ? window : null);
+        const ctx = pageWin?.__MB__?.$c;
+        if (ctx && typeof ctx === 'object') {
+            if (ctx.user && ctx.user.id != null) {
+                return { id: String(ctx.user.id), name: String(ctx.user.name || '') };
+            }
+            return null;
+        }
+        const link = doc.querySelector('div.header ul.menu li.account > ul > li > a[href^="/user/"]');
+        const href = link?.getAttribute('href') || '';
+        const match = href.match(/^\/user\/([^/?#]+)$/);
+        return match ? { id: null, name: decodeURIComponent(match[1]) } : null;
+    }
+
+    function isSelfEditor(editor, self = getSelfEditor()) {
+        if (!self || !editor) return false;
+        if (self.id != null && editor.id != null) {
+            return String(editor.id) === self.id;
+        }
+        if (self.name && editor.name) {
+            return editor.name.toLowerCase() === self.name.toLowerCase();
+        }
+        return false;
+    }
+
+    function isViewingOwnAccountPage(doc = document) {
+        if (doc.querySelector('#page .tabs a[href="/account/edit"]')) return true;
+        if (doc.querySelector('#page .tabs')) return false;
+        const self = getSelfEditor(doc);
+        if (!self?.name) return false;
+        const match = location.pathname.match(/^\/user\/([^/]+)/);
+        return Boolean(match && decodeURIComponent(match[1]).toLowerCase() === self.name.toLowerCase());
     }
 
     /**
@@ -259,6 +296,8 @@
         if (!id) return { id: null, error: 'No ID found' };
 
         const hasUnsubLink = !!doc.querySelector('a[href*="/subscriptions/editor/remove"]');
+        const hasSubLink = !!doc.querySelector('a[href*="/subscriptions/editor/add"]');
+        const isSubscribed = hasUnsubLink ? true : (hasSubLink ? false : undefined);
         const pageText = doc.getElementById('page')?.textContent || '';
         const name = doc.querySelector('h1 a bdi')?.textContent.trim() || 'Unknown';
 
@@ -268,7 +307,7 @@
             id, name,
             isSpammer: pageText.includes(SPAMMER_TEXT),
             isDeleted: isDeleted,
-            isSubscribed: hasUnsubLink,
+            isSubscribed,
             isLost: hasUnsubLink ? false : undefined,
             stats: scrapeStats(doc),
             acceptedEdits: 0, rejectedEdits: 0, rejectionRate: 0,
@@ -276,6 +315,10 @@
         };
 
         if (editor.isSpammer || editor.isDeleted) {
+            if (editor.isDeleted) {
+                editor.userType = 'Deleted user';
+                editor.restrictions = undefined;
+            }
             // Even if deleted, try to populate stats if available
             if (editor.stats.edits) {
                 editor.acceptedEdits = editor.stats.edits['Accepted'] || 0;
@@ -297,7 +340,11 @@
             const clone = typeNode.cloneNode(true);
             clone.querySelector('a[href*="nominate"]')?.remove();
             editor.userType = clone.textContent.replace(/\s+/g, ' ').replace(/\(\s*\)/g, '').trim();
-            if (editor.userType.includes('Deleted user')) editor.isDeleted = true;
+            if (editor.userType.includes('Deleted user')) {
+                editor.isDeleted = true;
+                editor.userType = 'Deleted user';
+                editor.restrictions = undefined;
+            }
         }
 
         // Stats Logic
@@ -322,24 +369,75 @@
         return null;
     }
 
+    function stripInternalFields(obj) {
+        const { reason, profileUrl, error: _err, ...clean } = obj;
+        return clean;
+    }
+
     /**
      * @summary Fully fetches and parses an editor's profile and edits page.
      * @param {object} basicInfo - Basic editor info object.
+     * @param {boolean} [allowResolve=true] - Whether to attempt ID/deleted-profile resolution on 404.
      * @returns {Promise<object>} The fully populated Editor object or error state.
      */
-    async function fetchEditorFull(basicInfo) {
+    async function fetchEditorFull(basicInfo, allowResolve = true) {
+        const mergedPreviousNames = (currentName) => {
+            const names = new Set(basicInfo.previousNames || []);
+            if (basicInfo.name && basicInfo.name !== currentName) {
+                names.add(basicInfo.name);
+            }
+            names.delete(currentName);
+            return names.size > 0 ? [...names] : undefined;
+        };
+
         try {
             const profileUrl = getProfileUrl(basicInfo.name);
             const { status, doc, finalUrl } = await request('GET', profileUrl);
 
             if (status === 404) {
-                const recovered = await tryResolveEditorById(basicInfo.id);
-                if (recovered) return fetchEditorFull(recovered);
-                return { ...basicInfo, isDeleted: true, error: 'Page 404', lastUpdated: Date.now() };
+                const deletedName = basicInfo.id ? `Deleted Editor #${basicInfo.id}` : basicInfo.name;
+
+                if (allowResolve && basicInfo.id) {
+                    if (basicInfo.name !== deletedName) {
+                        const delUrl = getProfileUrl(deletedName);
+                        const { status: delStatus, doc: delDoc, finalUrl: delFinalUrl } = await request('GET', delUrl);
+                        if (delStatus === 200 && delDoc) {
+                            const parsed = parseProfile(delDoc, delFinalUrl || delUrl, basicInfo.id);
+                            const prevNames = mergedPreviousNames(parsed.name);
+                            if (prevNames) parsed.previousNames = prevNames;
+                            return parsed;
+                        }
+                    }
+
+                    const recovered = await tryResolveEditorById(basicInfo.id);
+                    if (recovered && recovered.name && recovered.name !== basicInfo.name) {
+                        const prevNames = mergedPreviousNames(recovered.name);
+                        return fetchEditorFull({
+                            ...stripInternalFields(basicInfo),
+                            id: recovered.id,
+                            name: recovered.name,
+                            ...(prevNames ? { previousNames: prevNames } : {})
+                        }, false);
+                    }
+                }
+
+                const prevNames = mergedPreviousNames(deletedName);
+                return {
+                    ...stripInternalFields(basicInfo),
+                    name: deletedName,
+                    ...(prevNames ? { previousNames: prevNames } : {}),
+                    isDeleted: true,
+                    isSubscribed: false,
+                    isLost: false,
+                    userType: 'Deleted user',
+                    lastUpdated: Date.now()
+                };
             }
 
             const effectiveUrl = finalUrl || profileUrl;
             const data = parseProfile(doc, effectiveUrl, basicInfo.id);
+            const prevNames = mergedPreviousNames(data.name);
+            if (prevNames) data.previousNames = prevNames;
 
             if (data.error || data.isSpammer || data.isDeleted) return data;
 
@@ -352,7 +450,7 @@
                 }
             }
             return data;
-        } catch (e) { return { ...basicInfo, error: e.message }; }
+        } catch (e) { return { ...stripInternalFields(basicInfo), error: e.message }; }
     }
 
     async function tryResolveEditorById(id) {
@@ -368,11 +466,66 @@
         return null;
     }
 
-    function getTotalPages(doc) {
-        const listItems = doc.querySelectorAll('#page > p + ul > li');
-        const editorLi = [...listItems].find(li => li.textContent.includes(' editors'));
-        const total = editorLi ? parseInt(editorLi.textContent.replace(/,/g, '')) : 0;
-        return Math.ceil(total / EDITORS_PER_PAGE) || 1;
+    /**
+     * @summary Validates and parses an editor subscriptions list page response.
+     * @param {{status: number, doc: Document|null, finalUrl?: string}} res - Response from request().
+     * @returns {{expectedTotal: number, totalPages: number, stubs: Array<{id: string, name: string, isSubscribed: boolean}>}} Parsed page data.
+     */
+    function parseSubscriptionPage(res) {
+        if (!res || res.status !== 200 || !res.doc) {
+            throw new Error(`Failed to read subscriptions page (HTTP ${res?.status ?? 'unknown'}).`);
+        }
+        if (res.finalUrl && !/\/subscriptions\/editor(?:\?|$|#)/.test(res.finalUrl)) {
+            throw new Error(`Unexpected redirect while reading subscriptions page (${res.finalUrl}).`);
+        }
+        const doc = res.doc;
+        const h2 = doc.querySelector('#page > h2');
+        if (!h2 || !h2.textContent.includes('Editor subscriptions')) {
+            throw new Error('Subscriptions page markup was not recognized.');
+        }
+
+        const listItems = [...doc.querySelectorAll('#page > p + ul > li')];
+        let expectedTotal = null;
+        for (const li of listItems) {
+            const match = li.textContent.match(/^\s*([\d,]+)\s+editors?\s*$/i);
+            if (match) {
+                expectedTotal = parseInt(match[1].replace(/,/g, ''), 10);
+                break;
+            }
+        }
+
+        if (expectedTotal === null) {
+            const hasNoSubsMsg = [...doc.querySelectorAll('#page p')].some(p => p.textContent.trim() === 'No subscriptions.');
+            const hasTableRows = doc.querySelectorAll('table.tbl tbody tr').length > 0;
+            if (hasNoSubsMsg && !hasTableRows) {
+                expectedTotal = 0;
+            } else {
+                throw new Error('Could not determine subscribed editor count.');
+            }
+        }
+
+        let stubs = [];
+        if (expectedTotal > 0) {
+            const form = doc.querySelector('form[action*="/subscriptions/editor/remove"]') || doc.querySelector('#page form');
+            if (!form) {
+                throw new Error('Subscription management form not found (session may be logged out).');
+            }
+            stubs = [...form.querySelectorAll('tbody tr')].map(tr => ({
+                id: (tr.querySelector('input[name="id"]') || tr.querySelector('input'))?.value,
+                name: (tr.querySelector('a[href^="/user/"]') || tr.querySelector('a'))?.textContent.trim(),
+                isSubscribed: true
+            })).filter(x => x.id);
+
+            if (stubs.length === 0) {
+                throw new Error('Expected subscribed editors, but none were found on the page.');
+            }
+        }
+
+        return {
+            expectedTotal,
+            totalPages: expectedTotal > 0 ? Math.ceil(expectedTotal / EDITORS_PER_PAGE) : 1,
+            stubs
+        };
     }
     // #endregion
 
@@ -388,33 +541,67 @@
         getSettings: () => _settings || { showVisited: false },
         saveSettings: (s) => {
             _settings = s;
-            GM.setValue(SETTINGS_KEY, s);
+            return GM.setValue(SETTINGS_KEY, s);
         },
         getCache: () => _cache || {},
+        persist: () => GM.setValue(CACHE_KEY, _cache || {}),
         saveEditor: (e) => {
+            if (isSelfEditor(e)) return Promise.resolve();
             if (!_cache) _cache = {};
             const prev = _cache[e.id];
 
-            // Normalize: don't store profileUrl
-            const { profileUrl, ...editorData } = e;
+            // Normalize: don't store profileUrl or internal queue reason
+            const { profileUrl, reason, ...editorData } = e;
 
-            if (prev?.name && prev.name !== e.name) {
-                editorData.previousNames = [...(prev.previousNames || []), prev.name];
-            } else if (prev?.previousNames) {
-                editorData.previousNames = prev.previousNames;
+            const merged = { ...prev, ...editorData, lastUpdated: Date.now() };
+            delete merged.profileUrl;
+            delete merged.reason;
+
+            const nameHistory = new Set([
+                ...(prev?.previousNames || []),
+                ...(editorData.previousNames || [])
+            ]);
+            if (prev?.name && prev.name !== editorData.name) {
+                nameHistory.add(prev.name);
             }
-            // Preserve subscribed status if not explicitly set in the new object
-            if (editorData.isSubscribed === undefined && prev) editorData.isSubscribed = prev.isSubscribed;
+            nameHistory.delete(editorData.name);
 
-            _cache[e.id] = { ...prev, ...editorData, lastUpdated: Date.now() };
-            GM.setValue(CACHE_KEY, _cache);
+            if (nameHistory.size > 0) {
+                merged.previousNames = [...nameHistory];
+            } else {
+                delete merged.previousNames;
+            }
+
+            // Preserve subscribed status if not explicitly set in the new object
+            if (editorData.isSubscribed === undefined && prev) {
+                merged.isSubscribed = prev.isSubscribed;
+            }
+
+            if (!editorData.error) {
+                delete merged.error;
+            }
+
+            _cache[e.id] = merged;
+            return GM.setValue(CACHE_KEY, _cache);
         },
         remove: (ids) => {
             if (!_cache) _cache = {};
             ids.forEach(id => delete _cache[id]);
-            GM.setValue(CACHE_KEY, _cache);
+            return GM.setValue(CACHE_KEY, _cache);
         }
     };
+
+    async function pruneSelfFromCache(self = getSelfEditor()) {
+        if (!self) return 0;
+        const cache = storage.getCache();
+        const idsToRemove = Object.entries(cache)
+            .filter(([, entry]) => isSelfEditor(entry, self))
+            .map(([id]) => id);
+        if (idsToRemove.length > 0) {
+            await storage.remove(idsToRemove);
+        }
+        return idsToRemove.length;
+    }
 
     /**
      * @typedef {object} Editor
@@ -732,7 +919,7 @@
                     }
                 }));
             }
-            storage.remove(ids);
+            await storage.remove(ids);
             allEditorData = allEditorData.filter(e => !ids.includes(e.id));
             buildReportUI();
             showProgress(false);
@@ -767,6 +954,8 @@
         const btnFn = (dis) => document.querySelectorAll('#esm-report-ui button').forEach(b => b.disabled = dis);
 
         await migrateStorage();
+        const self = getSelfEditor(document);
+        await pruneSelfFromCache(self);
 
         // MODE: OPEN - Just Render Cache
         if (mode === 'open') {
@@ -781,30 +970,25 @@
 
         try {
             // 1. Sync Subscription List
-            const { doc: page1 } = await request('GET', `${location.pathname}?page=1`);
-            let totalPages = 1;
-            if (page1) totalPages = getTotalPages(page1);
+            const page1Res = await request('GET', `${location.pathname}?page=1`);
+            const page1Data = parseSubscriptionPage(page1Res);
+            const editorStubs = [...page1Data.stubs];
 
-            const editorStubs = [];
-            const scrapeList = (doc) => [...doc.querySelectorAll('form tbody tr')].map(tr => ({
-                id: tr.querySelector('input')?.value,
-                name: tr.querySelector('a')?.textContent.trim(),
-                isSubscribed: true
-            })).filter(x => x.id);
-
-            if (page1) editorStubs.push(...scrapeList(page1));
-
-            for (let i = 2; i <= totalPages; i++) {
-                updateProgress(`Reading page ${i}/${totalPages}...`);
-                const { doc } = await request('GET', `${location.pathname}?page=${i}`);
-                if (doc) editorStubs.push(...scrapeList(doc));
+            for (let i = 2; i <= page1Data.totalPages; i++) {
+                updateProgress(`Reading page ${i}/${page1Data.totalPages}...`);
+                const pageRes = await request('GET', `${location.pathname}?page=${i}`);
+                const pageData = parseSubscriptionPage(pageRes);
+                editorStubs.push(...pageData.stubs);
             }
 
-            const uniqueStubs = editorStubs.filter((e, i, a) => a.findIndex(x => x.id === e.id) === i);
+            const uniqueStubs = editorStubs
+                .filter((e, i, a) => a.findIndex(x => x.id === e.id) === i)
+                .filter(stub => !isSelfEditor(stub, self));
             const currentSubIds = new Set(uniqueStubs.map(e => e.id));
 
             // 2. Prepare Cache & Queue
             let cache = storage.getCache();
+            let cacheModified = false;
             const queue = [];
             const settings = storage.getSettings();
 
@@ -814,36 +998,54 @@
                 if (!cached) {
                     queue.push({ ...stub, reason: 'new' });
                 } else {
-                    cached.isSubscribed = true;
+                    if (!cached.isSubscribed) {
+                        cached.isSubscribed = true;
+                        cacheModified = true;
+                    }
                     // Reset 'lost' status if it was previously lost
-                    if (cached.isLost) cached.isLost = false;
+                    if (cached.isLost) {
+                        cached.isLost = false;
+                        cacheModified = true;
+                    }
+                    if (cached.reason !== undefined) {
+                        delete cached.reason;
+                        cacheModified = true;
+                    }
 
                     const age = (Date.now() - (cached.lastUpdated || 0)) / 86400000;
                     const isStale = age > CACHE_TTL_DAYS;
+                    const nameChanged = Boolean(stub.name && cached.name && stub.name !== cached.name);
 
-                    if (mode === 'refresh' || isStale || cached.error) {
-                        queue.push({ ...cached, reason: 'update' });
+                    if (mode === 'refresh' || isStale || cached.error || nameChanged) {
+                        queue.push({ ...cached, name: stub.name || cached.name, reason: 'update' });
                     }
                 }
             });
 
             // Mark missing subscriptions as lost in cache
             Object.values(cache).forEach(e => {
+                if (isSelfEditor(e, self)) return;
                 const isSubscribedOnPage = currentSubIds.has(e.id);
                 // Calculate age for visited profiles
                 const age = (Date.now() - (e.lastUpdated || 0)) / 86400000;
 
                 if (e.isSubscribed && !isSubscribedOnPage) {
                     e.isLost = true; // Potentially deleted or unsubscribed elsewhere
+                    cacheModified = true;
                     queue.push({ ...e, reason: 'lost_check' });
                 }
                 else if (!isSubscribedOnPage) { // Visited/Unsubscribed profiles
                     const isStale = age > CACHE_TTL_DAYS;
-                    if (mode === 'refresh' || (mode === 'scan' && settings.showVisited && (isStale || e.error))) {
+                    const needsDeletedNameRefresh = Boolean(e.isDeleted && e.id && !e.name?.startsWith('Deleted Editor #'));
+                    if (mode === 'refresh' || (mode === 'scan' && settings.showVisited && (isStale || e.error || needsDeletedNameRefresh))) {
                         queue.push({ ...e, reason: 'update_visited' });
                     }
                 }
             });
+
+            if (cacheModified) {
+                await storage.persist();
+            }
 
             // 3. Process Queue
             if (queue.length > 0) {
@@ -867,14 +1069,19 @@
                         // Just a quick check for lost items first to see if they are deleted or just unsubbed
                         if (task.reason === 'lost_check') {
                             result = await fetchEditorFull(task);
-                            if (!result.error && !result.isDeleted) {
-                                // Profile exists, so we just aren't subscribed anymore
+                            if (result.isDeleted) {
                                 result.isSubscribed = false;
                                 result.isLost = false;
-                            } else if (result.isDeleted) {
+                            } else if (!result.error && result.isSubscribed === true) {
+                                // Profile still shows unsubscribe link, keep subscribed
+                                result.isSubscribed = true;
+                                result.isLost = false;
+                            } else if (!result.error && (result.isSubscribed === false || result.isSpammer)) {
+                                // Profile exists and we are clearly not subscribed anymore (or blocked)
                                 result.isSubscribed = false;
                                 result.isLost = false;
                             } else {
+                                // Error or indeterminate (e.g. logged-out) response: preserve subscription state
                                 result.isSubscribed = true;
                                 result.isLost = true;
                             }
@@ -883,12 +1090,13 @@
                             if (task.isSubscribed && task.reason !== 'update_visited') result.isSubscribed = true;
                         }
 
-                        storage.saveEditor(result);
+                        await storage.saveEditor(result);
                         processed++;
                         updateProgress(`Processed ${processed}/${total} (${detailsStr})... (${result.name})`);
                     }
                 };
                 await Promise.all(Array(CONCURRENCY_LIMIT).fill(0).map(worker));
+                await storage.persist();
             }
 
             // Reload Cache to get everything
@@ -898,11 +1106,16 @@
             showProgress(false);
             buildReportUI();
 
-        } catch (e) { error(e); alert(e.message); showProgress(false); location.reload(); }
+        } catch (e) { error(e); alert(e.message); showProgress(false); btnFn(false); }
     }
 
     async function runPassiveScraper() {
         const id = getEditorId(document);
+        const pageName = document.querySelector('h1 a bdi')?.textContent.trim();
+
+        if (isViewingOwnAccountPage(document) || isSelfEditor({ id, name: pageName })) {
+            return;
+        }
 
         log(`Passive Scraper: ID=${id}, URL=${location.href}`);
         await migrateStorage();
@@ -1028,7 +1241,7 @@
         // 1. Subscription Management Page
         if (path.match(/\/user\/[^/]+\/subscriptions\/editor/)) {
             const h2 = document.querySelector('#page > h2');
-            if (h2 && h2.textContent.includes('Editor subscriptions')) {
+            if (h2 && h2.textContent.includes('Editor subscriptions') && isViewingOwnAccountPage(document)) {
                 addStyles();
                 const container = document.createElement('div');
                 container.style.display = 'inline-block';
@@ -1045,6 +1258,9 @@
         // Check if path matches /user/<name> but NOT sub-pages like /edits, /votes etc.
         const userMatch = path.match(/^\/user\/([^/]+)$/);
         if (userMatch) {
+            if (isViewingOwnAccountPage(document) || isSelfEditor({ id: null, name: decodeURIComponent(userMatch[1]) })) {
+                return;
+            }
             runPassiveScraper();
         }
     }
