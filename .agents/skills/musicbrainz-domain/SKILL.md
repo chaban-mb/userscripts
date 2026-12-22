@@ -32,6 +32,7 @@ Read only the reference matching your current task:
 7. **YouTube importer button placement, SPA/Polymer layout integration, or click-handler wiring:** Read [`references/youtube_button_architecture.md`](references/youtube_button_architecture.md).
 8. **YouTube channel metadata extraction, handle/UCID resolution, or channel link seeding:** Read [`references/youtube_channel_metadata_and_links.md`](references/youtube_channel_metadata_and_links.md).
 9. **YouTube video duration sources, `ytInitialPlayerResponse` parsing, or chapter timing:** Read [`references/youtube_duration_sources.md`](references/youtube_duration_sources.md).
+10. **Web Service (`/ws/2/`) rate limiting, `503`/`429` status codes, `Retry-After` / `X-RateLimit-*` headers, CORS, or `/ws/2/url?resource=...` consistency:** Read [`references/musicbrainz_rate_limiting.md`](references/musicbrainz_rate_limiting.md).
 
 ## Done When
 
