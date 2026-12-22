@@ -5003,6 +5003,114 @@ test('Export/Import round-trips settings, Local Script Editor supports short lab
     ui.destroy();
 });
 
+test('All text inputs and editor form disable browser autocomplete with prose spellcheck preserved and palette value cleared on close', () => {
+    const { doc, win } = createDomEnvironment('https://musicbrainz.org/release/abc');
+    const sample = createSampleState({ url: 'https://musicbrainz.org/release/abc' });
+    const runCalls = [];
+    const ui = UI.createToolbarUI({
+        doc,
+        win,
+        initialState: sample,
+        callbacks: {
+            onRunScript(scriptId) {
+                runCalls.push(scriptId);
+            },
+        },
+    });
+
+    ui.openManager();
+    const overlayRoot = ui.getOverlayShadowRoot();
+    overlayRoot.querySelector('[data-action="add-folder"]').click();
+    const inlineInput = overlayRoot.querySelector('.bt-inline-edit-input');
+    assert.ok(inlineInput, 'Expected inline folder input to mount');
+
+    const vendorAttrs = [
+        'data-1p-ignore',
+        'data-lpignore',
+        'data-form-type',
+        'data-protonpass-ignore',
+        'data-protonpass-autosave-ignore',
+        'data-bwignore',
+    ];
+
+    const technicalControls = [
+        overlayRoot.getElementById('palette-search'),
+        overlayRoot.getElementById('mgr-search'),
+        overlayRoot.getElementById('ed-match'),
+        overlayRoot.getElementById('ed-code'),
+        overlayRoot.getElementById('export-preview'),
+        overlayRoot.getElementById('import-text'),
+    ];
+    for (const el of technicalControls) {
+        assert.ok(el, 'Expected technical control element to exist');
+        assert.equal(el.getAttribute('autocomplete'), 'off', `${el.id} must set autocomplete="off"`);
+        assert.equal(el.getAttribute('autocorrect'), 'off', `${el.id} must set autocorrect="off"`);
+        assert.equal(el.getAttribute('autocapitalize'), 'none', `${el.id} must set autocapitalize="none"`);
+        assert.equal(el.getAttribute('spellcheck'), 'false', `${el.id} must set spellcheck="false"`);
+        for (const attr of vendorAttrs) {
+            assert.equal(el.getAttribute(attr), null, `${el.id} must not set vendor attribute ${attr}`);
+        }
+    }
+
+    const proseAndFormControls = [
+        overlayRoot.getElementById('editor-form'),
+        overlayRoot.getElementById('ed-name'),
+        overlayRoot.getElementById('ed-label'),
+        overlayRoot.getElementById('ed-desc'),
+        inlineInput,
+    ];
+    for (const el of proseAndFormControls) {
+        assert.ok(el, 'Expected prose/form control element to exist');
+        const label = el.id || el.className;
+        assert.equal(el.getAttribute('autocomplete'), 'off', `${label} must set autocomplete="off"`);
+        assert.equal(el.getAttribute('autocorrect'), null, `${label} must keep autocorrect enabled`);
+        assert.equal(el.getAttribute('autocapitalize'), null, `${label} must keep autocapitalize enabled`);
+        assert.equal(el.getAttribute('spellcheck'), null, `${label} must keep spellcheck enabled`);
+        for (const attr of vendorAttrs) {
+            assert.equal(el.getAttribute(attr), null, `${label} must not set vendor attribute ${attr}`);
+        }
+    }
+
+    // Manager search stays preserved when closing Manager
+    const mgrSearch = overlayRoot.getElementById('mgr-search');
+    mgrSearch.value = 'approve';
+    mgrSearch.dispatchEvent({ type: 'input', bubbles: true });
+    overlayRoot.getElementById('manager-close').click();
+    assert.equal(mgrSearch.value, 'approve', 'Closing Manager must keep #mgr-search filter intact');
+
+    // Command Palette clears #palette-search BEFORE hiding #palette-backdrop on Escape and script execution
+    ui.openPalette();
+    const paletteBackdrop = overlayRoot.getElementById('palette-backdrop');
+    const paletteSearch = overlayRoot.getElementById('palette-search');
+    let valueWhenHidden = null;
+    const origToggle = paletteBackdrop.classList.toggle.bind(paletteBackdrop.classList);
+    paletteBackdrop.classList.toggle = (token, force) => {
+        if (token === 'hidden' && force === true) {
+            valueWhenHidden = paletteSearch.value;
+        }
+        return origToggle(token, force);
+    };
+
+    paletteSearch.value = 'way';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    paletteSearch.dispatchEvent({ type: 'keydown', key: 'Escape', bubbles: true });
+    assert.equal(paletteBackdrop.classList.contains('hidden'), true);
+    assert.equal(paletteSearch.value, '', 'Closing Command Palette via Escape must clear #palette-search');
+    assert.equal(valueWhenHidden, '', '#palette-search must be cleared before #palette-backdrop is hidden');
+
+    ui.openPalette();
+    valueWhenHidden = null;
+    paletteSearch.value = 'approve';
+    paletteSearch.dispatchEvent({ type: 'input', bubbles: true });
+    paletteSearch.dispatchEvent({ type: 'keydown', key: 'Enter', bubbles: true });
+    assert.equal(runCalls.length, 1, 'Expected Enter in Command Palette to execute matching script');
+    assert.equal(paletteBackdrop.classList.contains('hidden'), true);
+    assert.equal(paletteSearch.value, '', 'Executing script from Command Palette must clear #palette-search');
+    assert.equal(valueWhenHidden, '', '#palette-search must be cleared before hiding on script execution');
+
+    ui.destroy();
+});
+
 
 
 

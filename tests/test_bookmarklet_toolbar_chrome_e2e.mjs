@@ -468,23 +468,41 @@ async function launchHeadlessChrome() {
     await send('Page.enable');
     await send('Runtime.enable');
 
-    async function close() {
+    async function close({ removeUserDataDir = true, graceful = false } = {}) {
+        if (graceful) {
+            try {
+                await send('Browser.close');
+            } catch {}
+        }
         try {
             ws.close();
         } catch {}
-        try {
-            proc.kill();
-        } catch {}
+        if (!graceful) {
+            try {
+                proc.kill();
+            } catch {}
+        }
         await new Promise((resolve) => {
+            if (proc.exitCode !== null || proc.killed) {
+                resolve();
+                return;
+            }
             proc.once('exit', resolve);
-            setTimeout(resolve, 2000);
+            setTimeout(() => {
+                try {
+                    proc.kill();
+                } catch {}
+                resolve();
+            }, 3000);
         });
-        try {
-            fs.rmSync(userDataDir, { recursive: true, force: true });
-        } catch {}
+        if (removeUserDataDir) {
+            try {
+                fs.rmSync(userDataDir, { recursive: true, force: true });
+            } catch {}
+        }
     }
 
-    return { send, onEvent, close };
+    return { send, onEvent, close, userDataDir };
 }
 
 async function createSessionHelpers(cdp, inlinedUserscript) {
@@ -2708,6 +2726,164 @@ test('Pixel 10 (412x924, hasTouch: true) Mobile Chrome E2E Verification for Site
         );
     } finally {
         await cdp.close();
+        await new Promise((resolve) => server.close(resolve));
+    }
+});
+
+test('Chrome E2E: inputs disable autocomplete with proper IDL reflection and do not persist palette search to Chrome Web Data', async (t) => {
+    if (!fs.existsSync(CHROME_PATH)) {
+        t.skip(`Chrome binary not found at ${CHROME_PATH}`);
+        return;
+    }
+
+    const inlinedUserscript = buildInlinedUserscript();
+    const { server, port } = await createTestServer();
+    const cdp = await launchHeadlessChrome();
+    let chromeClosed = false;
+
+    try {
+        const { evaluate, navigateAndInject } = await createSessionHelpers(cdp, inlinedUserscript);
+        await navigateAndInject(`http://musicbrainz.org:${port}/mb-release`);
+
+        // 1. Verify live DOM attributes and IDL reflection across technical, prose, and form controls
+        const attrSnapshot = await evaluate(`(() => {
+            window.__invokeGmMenu('Open Bookmarklet Manager');
+            const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+            if (!osr) return null;
+            osr.querySelector('[data-action="add-folder"]')?.click();
+
+            const inspect = (el) => {
+                if (!el) return null;
+                return {
+                    tag: el.tagName,
+                    autocompleteAttr: el.getAttribute('autocomplete'),
+                    autocompleteIdl: el.autocomplete,
+                    autocorrectAttr: el.getAttribute('autocorrect'),
+                    autocorrectIdl: el.autocorrect,
+                    autocapitalizeAttr: el.getAttribute('autocapitalize'),
+                    autocapitalizeIdl: el.autocapitalize,
+                    spellcheckAttr: el.getAttribute('spellcheck'),
+                    spellcheckIdl: el.spellcheck,
+                };
+            };
+
+            return {
+                paletteSearch: inspect(osr.getElementById('palette-search')),
+                mgrSearch: inspect(osr.getElementById('mgr-search')),
+                inlineEdit: inspect(osr.querySelector('.bt-inline-edit-input')),
+                editorForm: inspect(osr.getElementById('editor-form')),
+                edName: inspect(osr.getElementById('ed-name')),
+                edLabel: inspect(osr.getElementById('ed-label')),
+                edDesc: inspect(osr.getElementById('ed-desc')),
+                edMatch: inspect(osr.getElementById('ed-match')),
+                edCode: inspect(osr.getElementById('ed-code')),
+                exportPreview: inspect(osr.getElementById('export-preview')),
+                importText: inspect(osr.getElementById('import-text')),
+            };
+        })()`);
+
+        assert.ok(attrSnapshot, 'Expected overlay shadow root to mount');
+        for (const key of ['paletteSearch', 'mgrSearch', 'edMatch', 'edCode', 'exportPreview', 'importText']) {
+            const info = attrSnapshot[key];
+            assert.ok(info, `Expected ${key} element`);
+            assert.equal(info.autocompleteAttr, 'off', `${key} autocomplete attr`);
+            assert.equal(info.autocompleteIdl, 'off', `${key} autocomplete IDL`);
+            assert.equal(info.autocorrectAttr, 'off', `${key} autocorrect attr`);
+            assert.equal(info.autocorrectIdl, false, `${key} autocorrect IDL`);
+            assert.equal(info.autocapitalizeAttr, 'none', `${key} autocapitalize attr`);
+            assert.equal(info.autocapitalizeIdl, 'none', `${key} autocapitalize IDL`);
+            assert.equal(info.spellcheckAttr, 'false', `${key} spellcheck attr`);
+            assert.equal(info.spellcheckIdl, false, `${key} spellcheck IDL`);
+        }
+
+        for (const key of ['editorForm', 'edName', 'edLabel', 'edDesc', 'inlineEdit']) {
+            const info = attrSnapshot[key];
+            assert.ok(info, `Expected ${key} element`);
+            assert.equal(info.autocompleteAttr, 'off', `${key} autocomplete attr`);
+            assert.equal(info.autocompleteIdl, 'off', `${key} autocomplete IDL`);
+            assert.equal(info.autocorrectAttr, null, `${key} must not set autocorrect="off"`);
+            assert.equal(info.autocapitalizeAttr, null, `${key} must not set autocapitalize="none"`);
+            assert.equal(info.spellcheckAttr, null, `${key} must not set spellcheck="false"`);
+            assert.equal(info.spellcheckIdl, true, `${key} must keep spellcheck IDL enabled`);
+        }
+
+        // 2. Real user typing in #palette-search + close + SPA pushState must NOT persist to Chrome's Web Data
+        await evaluate(`(() => {
+            window.__invokeGmMenu('Open Command Palette');
+            const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+            osr.getElementById('palette-search').focus();
+        })()`);
+        await evaluate('new Promise((r) => setTimeout(r, 40))');
+
+        const probeQuery = 'waybackprobe';
+        await cdp.send('Input.insertText', { text: probeQuery });
+        await evaluate('new Promise((r) => setTimeout(r, 30))');
+
+        const typedValue = await evaluate(`(() => {
+            const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+            return osr.getElementById('palette-search').value;
+        })()`);
+        assert.equal(typedValue, probeQuery, 'Expected CDP Input.insertText to populate #palette-search');
+
+        // Close via Escape and trigger SPA pushState navigation (same trigger that persists unowned inputs without autocomplete="off")
+        await cdp.send('Input.dispatchKeyEvent', {
+            type: 'rawKeyDown',
+            key: 'Escape',
+            code: 'Escape',
+            windowsVirtualKeyCode: 27,
+        });
+        await cdp.send('Input.dispatchKeyEvent', {
+            type: 'keyUp',
+            key: 'Escape',
+            code: 'Escape',
+            windowsVirtualKeyCode: 27,
+        });
+        await evaluate('new Promise((r) => setTimeout(r, 30))');
+
+        const afterClose = await evaluate(`(() => {
+            const osr = document.getElementById('userjs-bt-overlay-host')?.shadowRoot;
+            const search = osr.getElementById('palette-search');
+            const hidden = osr.getElementById('palette-backdrop').classList.contains('hidden');
+            history.pushState({}, '', '/mb-release?after-palette=1');
+            return { value: search.value, hidden };
+        })()`);
+        assert.equal(afterClose.hidden, true, 'Escape must close Command Palette');
+        assert.equal(afterClose.value, '', 'Closing Command Palette must clear #palette-search');
+
+        await evaluate('new Promise((r) => setTimeout(r, 250))');
+
+        // Gracefully shut down Chrome so SQLite flushes Default/Web Data, then inspect autofill table
+        await cdp.close({ removeUserDataDir: false, graceful: true });
+        chromeClosed = true;
+
+        const webDataPath = path.join(cdp.userDataDir, 'Default', 'Web Data');
+        assert.equal(fs.existsSync(webDataPath), true, 'Expected Chrome Default/Web Data SQLite file to exist');
+
+        const pyInspect = [
+            'import json, sqlite3, sys',
+            'conn = sqlite3.connect(sys.argv[1])',
+            'cur = conn.cursor()',
+            'rows = cur.execute("SELECT name, value FROM autofill WHERE name = ? OR value = ?", ("palette-search", sys.argv[2])).fetchall()',
+            'conn.close()',
+            'print(json.dumps(rows))',
+        ].join('; ');
+        const rowsJson = execFileSync('python', ['-c', pyInspect, webDataPath, probeQuery], {
+            encoding: 'utf8',
+        }).trim();
+        const persistedRows = JSON.parse(rowsJson);
+        assert.deepEqual(
+            persistedRows,
+            [],
+            `Expected 0 autofill rows persisted for #palette-search, got ${rowsJson}`
+        );
+    } finally {
+        if (!chromeClosed) {
+            await cdp.close({ removeUserDataDir: true });
+        } else {
+            try {
+                fs.rmSync(cdp.userDataDir, { recursive: true, force: true });
+            } catch {}
+        }
         await new Promise((resolve) => server.close(resolve));
     }
 });
