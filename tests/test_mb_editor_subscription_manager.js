@@ -582,8 +582,35 @@ async function mountScript({
     pageHtml = '<div id="page"><div class="tabs"><a href="/account/edit">Edit profile</a></div><h2>Editor subscriptions</h2></div>',
     pathname = '/user/chaban/subscriptions/editor',
     unsafeWindow = { __MB__: { $c: { user: { id: 561161, name: 'chaban' } } } },
-    autoOpen = true
+    autoOpen = true,
+    initialNow = Date.now()
 }) {
+    let virtualNow = initialNow;
+    const sleepCalls = [];
+    const requestLog = [];
+    const progressLog = [];
+
+    class FakeDate extends Date {
+        constructor(...args) {
+            if (args.length === 0) super(virtualNow);
+            else super(...args);
+        }
+        static now() {
+            return virtualNow;
+        }
+    }
+
+    const fakeMath = Object.create(Math);
+    fakeMath.random = () => 0;
+
+    const fakeSetTimeout = (fn, ms = 0) => {
+        const delay = Number(ms) || 0;
+        sleepCalls.push(delay);
+        if (delay > 0) virtualNow += delay;
+        return setImmediate(fn);
+    };
+    const fakeClearTimeout = (id) => clearImmediate(id);
+
     const store = {
         'UserJS.MusicBrainz.EditorSubscriptionManager.Cache': cloneJson(initialCache),
         'UserJS.MusicBrainz.EditorSubscriptionManager.Settings': cloneJson(initialSettings)
@@ -617,15 +644,25 @@ async function mountScript({
             delete store[key];
         },
         xmlHttpRequest: (opts) => {
+            const dispatchTime = virtualNow;
             requests.push(opts.url);
+            requestLog.push({ url: opts.url, time: dispatchTime });
+            const progText = doc.getElementById('esm-progress')?.textContent;
+            if (progText) progressLog.push(progText);
             Promise.resolve()
-                .then(() => handler(opts))
-                .then(res => opts.onload({
-                    status: res.status ?? 200,
-                    finalUrl: res.finalUrl ?? opts.url,
-                    responseText: res.responseText ?? '',
-                    responseHeaders: res.responseHeaders ?? ''
-                }))
+                .then(() => handler(opts, { time: dispatchTime }))
+                .then(res => {
+                    if (res?.networkError) {
+                        if (opts.onerror) opts.onerror(new Error('Network error'));
+                        return;
+                    }
+                    opts.onload({
+                        status: res.status ?? 200,
+                        finalUrl: res.finalUrl ?? opts.url,
+                        responseText: res.responseText ?? '',
+                        responseHeaders: res.responseHeaders ?? ''
+                    });
+                })
                 .catch(err => {
                     if (opts.onerror) opts.onerror(err);
                 });
@@ -638,6 +675,8 @@ async function mountScript({
         location,
         URL,
         DOMParser: MockDOMParser,
+        Date: FakeDate,
+        Math: fakeMath,
         GM,
         localStorage: {
             getItem: k => localStorageMap.get(k) ?? null,
@@ -646,8 +685,8 @@ async function mountScript({
         },
         alert: msg => alerts.push(msg),
         confirm: () => true,
-        setTimeout,
-        clearTimeout,
+        setTimeout: fakeSetTimeout,
+        clearTimeout: fakeClearTimeout,
         console: {
             log: () => {},
             info: () => {},
@@ -685,11 +724,16 @@ async function mountScript({
     return {
         doc,
         requests,
+        requestLog,
+        sleepCalls,
+        progressLog,
         alerts,
         errors,
         setValueCalls,
         getCache,
+        getNow: () => virtualNow,
         getReloadCount: () => reloadCount,
+        runAction,
         runScan: () => runAction('esm-refresh-new'),
         runRefresh: () => runAction('esm-refresh-all')
     };
@@ -1104,4 +1148,259 @@ test('13. another editor subscriptions page does not inject Manage Subscriptions
     });
 
     assert.equal(env.doc.getElementById('esm-btn-open'), null, 'Must not inject manager button on another user subscriptions page');
+});
+
+test('14. rate limiter enforces >= 1000 ms spacing across scan, edits, and batch unsubscribe requests', async () => {
+    const startMs = Date.parse('2026-12-22T08:00:00Z');
+    const env = await mountScript({
+        initialNow: startMs,
+        initialCache: {
+            '1': { id: '1', name: 'SpamA', isSubscribed: true, isSpammer: true, lastUpdated: startMs },
+            '2': { id: '2', name: 'SpamB', isSubscribed: true, isSpammer: true, lastUpdated: startMs }
+        },
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return {
+                    status: 200,
+                    responseText: buildSubscriptionPageHtml({
+                        totalEditors: 3,
+                        rows: [
+                            { id: '1', name: 'SpamA' },
+                            { id: '2', name: 'SpamB' },
+                            { id: '3', name: 'ActiveC' }
+                        ]
+                    })
+                };
+            }
+            if (opts.url.endsWith('/user/ActiveC')) {
+                return { status: 200, responseText: buildProfileHtml({ name: 'ActiveC', subState: 'subscribed', totalEdits: 5, accepted: 5 }) };
+            }
+            if (opts.url.endsWith('/user/ActiveC/edits')) {
+                return { status: 200, responseText: '<div id="page"></div>' };
+            }
+            if (opts.url.includes('/account/subscriptions/editor/remove')) {
+                return { status: 200, responseText: '' };
+            }
+            return { status: 404 };
+        }
+    });
+
+    await env.runScan();
+    await env.runAction('esm-unsub-spammers');
+
+    assert.equal(env.requestLog.length, 5, 'Expected page1, ActiveC profile, ActiveC/edits, and 2 unsub requests');
+    for (let i = 1; i < env.requestLog.length; i++) {
+        const gap = env.requestLog[i].time - env.requestLog[i - 1].time;
+        assert.ok(gap >= 1000, `Request ${i} (${env.requestLog[i].url}) fired only ${gap}ms after previous`);
+    }
+});
+
+test('15. HTTP 429 and 503 are retried and succeed cleanly without setting error or isDeleted', async () => {
+    const startMs = Date.parse('2026-12-22T08:00:00Z');
+    let profileAttempts = 0;
+    const env = await mountScript({
+        initialNow: startMs,
+        initialCache: {},
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return {
+                    status: 200,
+                    responseText: buildSubscriptionPageHtml({ totalEditors: 1, rows: [{ id: '77', name: 'Flaky' }] })
+                };
+            }
+            if (opts.url.endsWith('/user/Flaky')) {
+                profileAttempts++;
+                if (profileAttempts === 1) return { status: 429, responseHeaders: 'Retry-After: 2' };
+                if (profileAttempts === 2) return { status: 503, responseHeaders: 'Retry-After: 1' };
+                return { status: 200, responseText: buildProfileHtml({ name: 'Flaky', subState: 'subscribed', totalEdits: 0 }) };
+            }
+            return { status: 404 };
+        }
+    });
+
+    await env.runScan();
+    const item = env.getCache()['77'];
+    assert.equal(profileAttempts, 3);
+    assert.equal(item.isDeleted, false);
+    assert.equal(item.isSubscribed, true);
+    assert.equal(item.error, undefined);
+    assert.ok(env.progressLog.some(t => /Rate limited \(HTTP 429\)/.test(t)), 'Should report 429 retry wait in progress bar');
+    assert.ok(env.progressLog.some(t => /Rate limited \(HTTP 503\)/.test(t)), 'Should report 503 retry wait in progress bar');
+});
+
+test('16. Retry-After supports delay-seconds, 0 fallback, and HTTP-date with Date clock-skew without double-wait', async () => {
+    const baseMs = Date.parse('2026-12-22T08:00:00Z');
+    // Server clock is 60s ahead of client clock
+    const serverNow = 'Tue, 22 Dec 2026 08:01:00 GMT';
+    const retryHttpDate = 'Tue, 22 Dec 2026 08:01:04 GMT'; // 4s after server Date
+    let calls = 0;
+
+    const env = await mountScript({
+        initialNow: baseMs,
+        initialCache: {},
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return {
+                    status: 200,
+                    responseText: buildSubscriptionPageHtml({ totalEditors: 1, rows: [{ id: '88', name: 'RetryUser' }] })
+                };
+            }
+            if (opts.url.endsWith('/user/RetryUser')) {
+                calls++;
+                if (calls === 1) return { status: 429, responseHeaders: 'Retry-After: 3' };
+                if (calls === 2) return { status: 429, responseHeaders: 'Retry-After: 0' };
+                if (calls === 3) return { status: 503, responseHeaders: `Date: ${serverNow}\r\nRetry-After: ${retryHttpDate}` };
+                return { status: 200, responseText: buildProfileHtml({ name: 'RetryUser', subState: 'subscribed', totalEdits: 0 }) };
+            }
+            return { status: 404 };
+        }
+    });
+
+    await env.runScan();
+    const userLogs = env.requestLog.filter(r => r.url.endsWith('/user/RetryUser'));
+    assert.equal(userLogs.length, 4);
+    assert.equal(userLogs[1].time - userLogs[0].time, 3000, 'Retry-After: 3 must wait exactly 3000ms (no double-wait)');
+    assert.equal(userLogs[2].time - userLogs[1].time, 2000, 'Retry-After: 0 on attempt 1 must fall back to 1000*2^1=2000ms');
+    assert.equal(userLogs[3].time - userLogs[2].time, 4000, 'HTTP-date Retry-After must compute 4000ms relative to Date header');
+});
+
+test('17. X-RateLimit-Remaining: 0 preserves 1000ms floor on past reset and clamps future reset to 60s', async () => {
+    const baseMs = Date.parse('2026-12-22T08:00:00Z');
+    const serverSec = Math.floor(baseMs / 1000);
+    const serverDate = new Date(baseMs).toUTCString();
+
+    const env = await mountScript({
+        initialNow: baseMs,
+        initialCache: {},
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return {
+                    status: 200,
+                    responseHeaders: `Date: ${serverDate}\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: ${serverSec - 10}`,
+                    responseText: buildSubscriptionPageHtml({
+                        totalEditors: 2,
+                        rows: [
+                            { id: '1', name: 'PastReset' },
+                            { id: '2', name: 'AfterClamp' }
+                        ]
+                    })
+                };
+            }
+            if (opts.url.endsWith('/user/PastReset')) {
+                return {
+                    status: 200,
+                    responseHeaders: `Date: ${serverDate}\nX-RateLimit-Remaining:0\nX-RateLimit-Reset:${serverSec + 180}`,
+                    responseText: buildProfileHtml({ name: 'PastReset', subState: 'subscribed', totalEdits: 0 })
+                };
+            }
+            if (opts.url.endsWith('/user/AfterClamp')) {
+                return {
+                    status: 200,
+                    responseText: buildProfileHtml({ name: 'AfterClamp', subState: 'subscribed', totalEdits: 0 })
+                };
+            }
+            return { status: 404 };
+        }
+    });
+
+    await env.runScan();
+    assert.equal(env.requestLog.length, 3);
+    assert.equal(env.requestLog[1].time - env.requestLog[0].time, 1000, 'Past reset must still enforce 1000ms floor');
+    assert.equal(env.requestLog[2].time - env.requestLog[1].time, 60000, 'Future reset beyond 60s must clamp to 60000ms');
+});
+
+test('18. header parsing handles CRLF, LF, and key:value without space after colon', async () => {
+    const baseMs = Date.parse('2026-12-22T08:00:00Z');
+    let attempts = 0;
+    const env = await mountScript({
+        initialNow: baseMs,
+        initialCache: {},
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return {
+                    status: 200,
+                    responseText: buildSubscriptionPageHtml({ totalEditors: 1, rows: [{ id: '1', name: 'HeaderUser' }] })
+                };
+            }
+            if (opts.url.endsWith('/user/HeaderUser')) {
+                attempts++;
+                if (attempts === 1) return { status: 429, responseHeaders: 'x-foo:bar\nRETRY-AFTER:5\n' };
+                return { status: 200, responseText: buildProfileHtml({ name: 'HeaderUser', subState: 'subscribed', totalEdits: 0 }) };
+            }
+            return { status: 404 };
+        }
+    });
+
+    await env.runScan();
+    const userLogs = env.requestLog.filter(r => r.url.endsWith('/user/HeaderUser'));
+    assert.equal(userLogs.length, 2);
+    assert.equal(userLogs[1].time - userLogs[0].time, 5000);
+});
+
+test('19. exhausting MAX_RETRIES on 429 leaves lost_check subscription intact as isSubscribed=true, isLost=true', async () => {
+    const baseMs = Date.parse('2026-12-22T08:00:00Z');
+    let attempts = 0;
+    const env = await mountScript({
+        initialNow: baseMs,
+        initialCache: {
+            '55': { id: '55', name: 'Always429', isSubscribed: true, isDeleted: false, lastUpdated: baseMs }
+        },
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return { status: 200, responseText: buildSubscriptionPageHtml({ noSubs: true }) };
+            }
+            if (opts.url.endsWith('/user/Always429')) {
+                attempts++;
+                return { status: 429, responseHeaders: 'Retry-After: 1' };
+            }
+            return { status: 404 };
+        }
+    });
+
+    await env.runScan();
+    const item = env.getCache()['55'];
+    assert.equal(attempts, 6, '1 initial attempt + 5 retries = 6 total attempts');
+    assert.equal(item.isSubscribed, true, 'Must keep isSubscribed=true on retry exhaustion');
+    assert.equal(item.isLost, true, 'Must mark isLost=true on retry exhaustion');
+    assert.equal(item.isDeleted, false, 'Must never mark deleted on 429 exhaustion');
+    assert.equal(item.error, 'HTTP 429');
+});
+
+test('20. permanent 403 and 404 responses are not retried by rate-limit loop', async () => {
+    const baseMs = Date.parse('2026-12-22T08:00:00Z');
+    let count403 = 0;
+    let count404 = 0;
+    const env = await mountScript({
+        initialNow: baseMs,
+        initialCache: {},
+        handler: (opts) => {
+            if (opts.url.includes('/subscriptions/editor?page=1')) {
+                return {
+                    status: 200,
+                    responseText: buildSubscriptionPageHtml({
+                        totalEditors: 2,
+                        rows: [
+                            { id: '1', name: 'Forbidden' },
+                            { id: '2', name: 'GoneUser' }
+                        ]
+                    })
+                };
+            }
+            if (opts.url.endsWith('/user/Forbidden')) {
+                count403++;
+                return { status: 403 };
+            }
+            if (opts.url.endsWith('/user/GoneUser')) {
+                count404++;
+                return { status: 404 };
+            }
+            return { status: 404 };
+        }
+    });
+
+    await env.runScan();
+    assert.equal(count403, 1, 'HTTP 403 must not be retried');
+    assert.equal(count404, 1, 'HTTP 404 must not be retried by rate-limit loop');
+    assert.equal(env.getCache()['1'].error, 'HTTP 403');
+    assert.equal(env.getCache()['2'].isDeleted, true);
 });
