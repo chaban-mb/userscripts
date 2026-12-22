@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        MusicBrainz: Editor Subscription Manager
 // @namespace   https://musicbrainz.org/user/chaban
-// @version     0.4.0
+// @version     0.4.1
 // @description Manages subscriptions, tracks name changes and detects deleted users.
 // @tag         ai-created
 // @author      chaban
@@ -31,7 +31,11 @@
     const SETTINGS_KEY = `${SCRIPT_KEY}.Settings`;
 
     const CACHE_TTL_DAYS = 7;
-    const CONCURRENCY_LIMIT = 5;
+    const CONCURRENCY_LIMIT = 1;
+    const RATE_LIMIT_DELAY_MS = 1000;
+    const MAX_RETRIES = 5;
+    const MAX_RETRY_WAIT_MS = 120000;
+    const MAX_RESET_DELTA_MS = 60000;
     const EDITORS_PER_PAGE = 100;
     const SPAMMER_TEXT = 'This user was blocked and their profile is hidden';
 
@@ -181,37 +185,167 @@
     // #endregion
 
     // #region Network & Parsing Utilities
-    /**
-     * @summary Promisified wrapper for GM.xmlHttpRequest.
-     * @param {string} method - HTTP method (GET, POST).
-     * @param {string} url - Target URL.
-     * @returns {Promise<{status: number, doc: Document|null, finalUrl: string}>} Response details including parsed DOM if applicable.
-     */
-    async function request(method, url) {
-        const resolvedUrl = new URL(url, location.origin).href;
-        return new Promise((resolve, reject) => {
+    let _requestQueue = Promise.resolve();
+    let _nextAvailableRequestTime = 0;
+
+    function sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    function parseResponseHeaders(headerStr) {
+        const headers = {};
+        if (!headerStr) return headers;
+        for (const line of String(headerStr).split(/\r?\n/)) {
+            const idx = line.indexOf(':');
+            if (idx <= 0) continue;
+            const key = line.slice(0, idx).trim().toLowerCase();
+            const val = line.slice(idx + 1).trim();
+            if (key) headers[key] = val;
+        }
+        return headers;
+    }
+
+    function parseServerNowMs(headers, fallbackMs) {
+        const serverDateMs = headers.date ? Date.parse(headers.date) : NaN;
+        return Number.isNaN(serverDateMs) ? fallbackMs : serverDateMs;
+    }
+
+    function parseRetryAfterMs(headers, responseTime) {
+        const raw = headers['retry-after'];
+        if (raw === undefined) return null;
+        const trimmed = raw.trim();
+        if (!trimmed) return null;
+        if (/^\d+$/.test(trimmed)) {
+            const secs = parseInt(trimmed, 10);
+            return Math.min(secs * 1000, MAX_RETRY_WAIT_MS);
+        }
+        const targetMs = Date.parse(trimmed);
+        if (Number.isNaN(targetMs)) return null;
+        const serverNowMs = parseServerNowMs(headers, responseTime);
+        const deltaMs = targetMs - serverNowMs;
+        return Math.max(0, Math.min(deltaMs, MAX_RETRY_WAIT_MS));
+    }
+
+    function computeNextAvailableTime(headers, responseTime) {
+        let nextTime = responseTime + RATE_LIMIT_DELAY_MS;
+        const retryAfterMs = parseRetryAfterMs(headers, responseTime);
+        if (retryAfterMs !== null && retryAfterMs > 0) {
+            nextTime = Math.max(nextTime, responseTime + retryAfterMs);
+        }
+        const remainingRaw = headers['x-ratelimit-remaining'];
+        const resetRaw = headers['x-ratelimit-reset'];
+        if (remainingRaw !== undefined && resetRaw !== undefined) {
+            const remaining = parseInt(remainingRaw, 10);
+            const resetSec = parseInt(resetRaw, 10);
+            if (!Number.isNaN(remaining) && remaining <= 0 && !Number.isNaN(resetSec)) {
+                const serverNowMs = parseServerNowMs(headers, responseTime);
+                const rawDeltaMs = (resetSec * 1000) - serverNowMs;
+                const clampedDeltaMs = Math.max(0, Math.min(rawDeltaMs, MAX_RESET_DELTA_MS));
+                nextTime = Math.max(nextTime, responseTime + clampedDeltaMs);
+            }
+        }
+        return nextTime;
+    }
+
+    function enqueueRateLimited(taskFn) {
+        const run = async () => {
+            const waitMs = _nextAvailableRequestTime - Date.now();
+            if (waitMs > 0) {
+                await sleep(waitMs);
+            }
+            _nextAvailableRequestTime = Math.max(_nextAvailableRequestTime, Date.now() + RATE_LIMIT_DELAY_MS);
+            return taskFn();
+        };
+        const resultPromise = _requestQueue.then(run, run);
+        _requestQueue = resultPromise.catch(() => {});
+        return resultPromise;
+    }
+
+    function sendXhr(method, resolvedUrl) {
+        return new Promise((resolve) => {
             GM.xmlHttpRequest({
-                method, url: resolvedUrl,
-                onload: (res) => {
-                    if (res.status === 404) resolve({ status: 404, doc: null, finalUrl: res.finalUrl });
-                    else if (res.status >= 200 && res.status < 400) {
-                        const doc = method === 'GET' && res.responseText ? new DOMParser().parseFromString(res.responseText, 'text/html') : null;
-                        resolve({ status: res.status, doc, finalUrl: res.finalUrl });
-                    } else reject(new Error(`HTTP ${res.status}`));
-                },
-                onerror: () => reject(new Error('Network error'))
+                method,
+                url: resolvedUrl,
+                onload: (res) => resolve({ ok: true, res, responseTime: Date.now() }),
+                onerror: () => resolve({ ok: false, res: null, responseTime: Date.now() })
             });
         });
     }
 
-    function requestGet(url) {
-        return new Promise((resolve, reject) => {
-            GM.xmlHttpRequest({
-                method: 'GET', url,
-                onload: (res) => (res.status >= 200 && res.status < 400) ? resolve() : reject(new Error(`HTTP ${res.status}`)),
-                onerror: () => reject(new Error('Network error'))
-            });
-        });
+    function notifyRetryWait(onRetryWait, attempt, maxRetries, waitMs, status) {
+        if (typeof onRetryWait === 'function') {
+            onRetryWait(attempt, maxRetries, waitMs, status);
+            return;
+        }
+        const el = document.getElementById('esm-progress');
+        if (el && el.style.display !== 'none') {
+            const label = status ? `HTTP ${status}` : 'Network error';
+            el.textContent = `Rate limited (${label}) — retrying in ${(waitMs / 1000).toFixed(1)}s (attempt ${attempt}/${maxRetries})...`;
+        }
+    }
+
+    /**
+     * @summary Rate-limited, retrying wrapper for GM.xmlHttpRequest.
+     * @param {string} method - HTTP method (GET, POST).
+     * @param {string} url - Target URL.
+     * @param {object} [options] - Optional behavior settings.
+     * @param {boolean} [options.parseHtml=true] - Whether to parse GET HTML responses into a Document.
+     * @param {Function|null} [options.onRetryWait=null] - Optional callback invoked before a retry wait.
+     * @returns {Promise<{status: number, doc: Document|null, finalUrl: string}>} Response details including parsed DOM if applicable.
+     */
+    async function request(method, url, { parseHtml = true, onRetryWait = null } = {}) {
+        const resolvedUrl = new URL(url, location.origin).href;
+
+        for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+            const outcome = await enqueueRateLimited(() => sendXhr(method, resolvedUrl));
+            const { responseTime } = outcome;
+            let status = null;
+            let headers = {};
+
+            if (outcome.ok) {
+                const res = outcome.res;
+                status = res.status;
+                headers = parseResponseHeaders(res.responseHeaders);
+                _nextAvailableRequestTime = Math.max(
+                    _nextAvailableRequestTime,
+                    computeNextAvailableTime(headers, responseTime)
+                );
+
+                if (status === 404) {
+                    return { status: 404, doc: null, finalUrl: res.finalUrl };
+                }
+                if (status >= 200 && status < 400) {
+                    const doc = method === 'GET' && parseHtml && res.responseText
+                        ? new DOMParser().parseFromString(res.responseText, 'text/html')
+                        : null;
+                    return { status, doc, finalUrl: res.finalUrl };
+                }
+                if (status !== 429 && status !== 503 && status !== 408) {
+                    throw new Error(`HTTP ${status}`);
+                }
+            }
+
+            if (attempt >= MAX_RETRIES) {
+                throw new Error(status ? `HTTP ${status}` : 'Network error');
+            }
+
+            const retryAfterMs = parseRetryAfterMs(headers, responseTime);
+            const waitMs = (retryAfterMs !== null && retryAfterMs > 0)
+                ? Math.max(retryAfterMs, RATE_LIMIT_DELAY_MS) + Math.floor(Math.random() * 250)
+                : Math.min(RATE_LIMIT_DELAY_MS * Math.pow(2, attempt), MAX_RETRY_WAIT_MS) + Math.floor(Math.random() * 500);
+
+            _nextAvailableRequestTime = Math.max(_nextAvailableRequestTime, responseTime + waitMs);
+            notifyRetryWait(onRetryWait, attempt + 1, MAX_RETRIES, waitMs, status);
+        }
+
+        throw new Error('Request failed');
+    }
+
+    async function requestGet(url) {
+        const res = await request('GET', url, { parseHtml: false });
+        if (res.status === 404) {
+            throw new Error('HTTP 404');
+        }
     }
 
     function parseStatNumber(text) {
